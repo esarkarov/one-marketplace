@@ -1367,10 +1367,17 @@ describe("POST /contracts/checkout account write", () => {
     const first = await checkout();
 
     expect(first.status).toBe(200);
-    expect(mocks.customersCreate).toHaveBeenCalledWith({
-      email: `${fixture.clientId}@example.test`,
-      metadata: { accountId: fixture.clientId, role: "CLIENT" },
-    });
+    expect(mocks.customersCreate).toHaveBeenCalledWith(
+      {
+        email: `${fixture.clientId}@example.test`,
+        metadata: { accountId: fixture.clientId, role: "CLIENT" },
+      },
+      {
+        idempotencyKey: expect.stringMatching(
+          new RegExp(`^customer:${fixture.clientId}:\\d+:[0-9a-f]{32}$`),
+        ),
+      },
+    );
     const created = await mocks.customersCreate.mock.results[0]!.value;
     const read = async (authId: string) =>
       (await pool.query("select * from accounts where auth_id = $1", [authId]))
@@ -1380,6 +1387,11 @@ describe("POST /contracts/checkout account write", () => {
     expect(stored.updated_at.getTime()).toBeGreaterThanOrEqual(startedAt);
     expect(mocks.sessionsCreate).toHaveBeenCalledWith(
       expect.objectContaining({ customer: created.id }),
+      {
+        idempotencyKey: expect.stringMatching(
+          /^checkout:contract-offer:[0-9a-f-]{36}:\d+:[0-9a-f]{32}$/,
+        ),
+      },
     );
     const untouched = await read(other.clientId);
     expect(untouched.stripe_customer_id).toBeNull();

@@ -164,21 +164,53 @@ describe("enqueueNotification payload validation", () => {
     ["a dollar amount in metadata", { ...payload, metadata: { amount: 10 } }],
   ] as const;
 
-  it.each(["shadow", "on"])(
-    "rejects every malformed payload in %s mode and inserts nothing",
-    async (mode) => {
-      hoisted.flags.outboxMode = mode;
-      for (const [, bad] of malformed) {
-        await expect(
-          enqueueNotification(executor, {
-            ...(bad as typeof payload),
-            eventId: EVENT_ID,
-          }),
-        ).rejects.toBeInstanceOf(OutboxPayloadError);
-      }
-      expect(hoisted.insertOutboxEvent).not.toHaveBeenCalled();
-    },
-  );
+  it("rejects every malformed payload in on mode and inserts nothing", async () => {
+    hoisted.flags.outboxMode = "on";
+    for (const [, bad] of malformed) {
+      await expect(
+        enqueueNotification(executor, {
+          ...(bad as typeof payload),
+          eventId: EVENT_ID,
+        }),
+      ).rejects.toBeInstanceOf(OutboxPayloadError);
+    }
+    expect(hoisted.insertOutboxEvent).not.toHaveBeenCalled();
+    expect(hoisted.warn).not.toHaveBeenCalled();
+  });
+
+  it("logs outbox.enqueue.failed for every malformed payload in shadow mode, inserts nothing and returns false", async () => {
+    hoisted.flags.outboxMode = "shadow";
+    for (const [, bad] of malformed) {
+      await expect(
+        enqueueNotification(executor, {
+          ...(bad as typeof payload),
+          eventId: EVENT_ID,
+        }),
+      ).resolves.toBe(false);
+    }
+    expect(hoisted.insertOutboxEvent).not.toHaveBeenCalled();
+    expect(hoisted.warn).toHaveBeenCalledTimes(malformed.length);
+    expect(hoisted.warn).toHaveBeenCalledWith(
+      expect.objectContaining({
+        eventName: "outbox.enqueue.failed",
+        attributes: expect.objectContaining({
+          "error.type": "OutboxPayloadError",
+        }),
+      }),
+    );
+  });
+
+  it("does not throw in shadow mode when the log write fails", async () => {
+    hoisted.flags.outboxMode = "shadow";
+    hoisted.warn.mockRejectedValue(new Error("log sink down"));
+
+    await expect(
+      enqueueNotification(executor, {
+        ...(malformed[0][1] as typeof payload),
+        eventId: EVENT_ID,
+      }),
+    ).resolves.toBe(false);
+  });
 
   it("does not validate when the mode is off, so off stays as today", async () => {
     await expect(

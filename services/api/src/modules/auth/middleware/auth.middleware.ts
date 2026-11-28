@@ -6,9 +6,15 @@ import { allowedOrigins } from "@/config/cors.js";
 import {
   ACCOUNT_AUTH_CACHE_TTL_SECONDS,
   ACCOUNT_AUTH_NEGATIVE_CACHE_TTL_SECONDS,
+  CLERK_UNAVAILABLE_LOG_INTERVAL_MS,
 } from "@/modules/auth/constants/auth.constants.js";
 import { getAccountAuthCacheKey } from "@/infrastructure/utils/account-auth-cache-key.utils.js";
 import { verifyToken } from "@/infrastructure/auth/clerk.client.js";
+import {
+  clerkFailureKind,
+  isClerkUnavailable,
+} from "@/infrastructure/auth/clerk.errors.js";
+import { logger } from "@/config/logger.js";
 import {
   cacheGet,
   cacheSetEx,
@@ -88,20 +94,46 @@ const isAccountAvailable = async (
   return accountAuth;
 };
 
-const verifyClaims = async (token: string): Promise<AuthClaims> => {
+let clerkUnavailableLoggedAt: number | undefined;
+
+const logClerkUnavailable = async (error: unknown) => {
+  const now = Date.now();
+  if (
+    clerkUnavailableLoggedAt !== undefined &&
+    now - clerkUnavailableLoggedAt < CLERK_UNAVAILABLE_LOG_INTERVAL_MS
+  ) {
+    return;
+  }
+  clerkUnavailableLoggedAt = now;
   try {
-    const claims = await verifyToken(token, {
+    await logger.warn({
+      message: "Clerk token verification is unavailable",
+      eventName: "auth.clerk.unavailable",
+      attributes: { "auth.failure_kind": clerkFailureKind(error) },
+    });
+  } catch {
+    return;
+  }
+};
+
+const verifyClaims = async (token: string): Promise<AuthClaims> => {
+  let claims: Awaited<ReturnType<typeof verifyToken>>;
+  try {
+    claims = await verifyToken(token, {
       secretKey: env.clerkSecretKey,
       authorizedParties: allowedOrigins,
     });
-
-    return {
-      userId: claims.sub,
-      sessionId: typeof claims.sid === "string" ? claims.sid : undefined,
-    };
-  } catch {
+  } catch (error) {
+    if (isClerkUnavailable(error)) {
+      await logClerkUnavailable(error);
+      throw new ApiError(503, "Authentication is temporarily unavailable.");
+    }
     throw new ApiError(401, "Authentication token is invalid or expired.");
   }
+  return {
+    userId: claims.sub,
+    sessionId: typeof claims.sid === "string" ? claims.sid : undefined,
+  };
 };
 
 export const authenticateAccount = async (

@@ -43,7 +43,22 @@ export const EXTERNAL_POLICIES = {
     timeoutMs: 2_000,
     idempotent: true,
   },
+  "clerk.verifyToken": {
+    target: "clerk",
+    operation: "verifyToken",
+    timeoutMs: 5_000,
+    idempotent: true,
+  },
 } as const satisfies Record<string, ExternalPolicy>;
+export const CLERK_UNAVAILABLE_REASONS: ReadonlySet<string> = new Set([
+  "jwk-remote-failed-to-load",
+]);
+export const CLERK_UNAVAILABLE_NETWORK_CODES: ReadonlySet<string> = new Set([
+  "ENOTFOUND",
+  "EHOSTUNREACH",
+  "ENETUNREACH",
+  "ECONNABORTED",
+]);
 export const IMAGEKIT_TIMEOUT_MS = 30_000;
 export const STRIPE_TIMEOUT_MS = 30_000;
 export const PUBLISH_TIMEOUT_MS = 2_000;

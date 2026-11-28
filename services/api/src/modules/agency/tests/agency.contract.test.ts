@@ -999,6 +999,13 @@ describe("agency contract: jobs, proposals and connects", () => {
         cancel_url:
           "http://localhost:3999/finances?section=connects&payment=cancelled",
       }),
+      {
+        idempotencyKey: expect.stringMatching(
+          new RegExp(
+            `^checkout:agency-connects:${agencyId}:20:\\d+:\\d+:[0-9a-f]{32}$`,
+          ),
+        ),
+      },
     );
 
     const { freelancerId: plainMember } = await addMember(
@@ -1257,10 +1264,17 @@ describe("agency connects checkout account write", () => {
     const first = await checkout();
 
     expect(first.status).toBe(200);
-    expect(mocks.customersCreate).toHaveBeenCalledWith({
-      email: emailOf(ownerId),
-      metadata: { ownerId, agencyId },
-    });
+    expect(mocks.customersCreate).toHaveBeenCalledWith(
+      {
+        email: emailOf(ownerId),
+        metadata: { ownerId, agencyId },
+      },
+      {
+        idempotencyKey: expect.stringMatching(
+          new RegExp(`^customer:${ownerId}:\\d+:[0-9a-f]{32}$`),
+        ),
+      },
+    );
     const stored = await accountRow(ownerId);
     expect(stored.stripe_customer_id).toBe(customerId);
     expect(stored.updated_at.getTime()).toBeGreaterThanOrEqual(startedAt);

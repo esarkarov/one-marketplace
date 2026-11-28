@@ -27,6 +27,7 @@ export const COUNTED_LOG_EVENTS: ReadonlySet<string> = new Set([
   "outbox.relay.lag",
   "outbox.event.dead",
   "outbox.enqueue.failed",
+  "auth.clerk.unavailable",
 ]);
 
 export interface ExternalCall {

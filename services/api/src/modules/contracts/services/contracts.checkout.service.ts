@@ -10,6 +10,11 @@ import {
   refundTarget,
   type RefundReason,
 } from "@/infrastructure/payments/stripe.refunds.js";
+import {
+  createCheckoutSession,
+  createStripeCustomer,
+  type StripeIdempotencyWindow,
+} from "@/infrastructure/payments/stripe.idempotency.js";
 import { db } from "@/database/client.js";
 import { logger } from "@/config/logger.js";
 import { setStripeCustomerId } from "@/modules/auth/index.js";
@@ -36,8 +41,8 @@ import { currentWebhookEventId } from "@/modules/contracts/utils/contracts.webho
 
 const CHECKOUT_SESSION_TTL_SECONDS = 35 * 60;
 
-const checkoutExpiresAt = () =>
-  Math.floor(Date.now() / 1000) + CHECKOUT_SESSION_TTL_SECONDS;
+const checkoutExpiresAt = (window: StripeIdempotencyWindow) =>
+  window.endsAtSeconds + CHECKOUT_SESSION_TTL_SECONDS;
 
 export type PaymentRefundCause = "duplicate_session" | "job_already_hired";
 
@@ -257,7 +262,7 @@ export const createContractCheckout = async (
 
   let customerId = offer.account.stripe_customer_id;
   if (!customerId) {
-    const customer = await stripe.customers.create({
+    const customer = await createStripeCustomer(clientId, {
       email: offer.account.email,
       metadata: { accountId: clientId, role: "CLIENT" },
     });
@@ -265,31 +270,34 @@ export const createContractCheckout = async (
     await setStripeCustomerId(db, clientId, customerId);
   }
 
-  const session = await stripe.checkout.sessions.create({
-    mode: "payment",
-    customer: customerId,
-    invoice_creation: { enabled: true },
-    line_items: [
-      {
-        quantity: 1,
-        price_data: {
-          currency: "usd",
-          unit_amount: amountCents,
-          product_data: { name: firstMilestone.title },
+  const session = await createCheckoutSession(
+    ["contract-offer", offer.proposal.id],
+    (window) => ({
+      mode: "payment",
+      customer: customerId,
+      invoice_creation: { enabled: true },
+      line_items: [
+        {
+          quantity: 1,
+          price_data: {
+            currency: "usd",
+            unit_amount: amountCents,
+            product_data: { name: firstMilestone.title },
+          },
         },
+      ],
+      client_reference_id: offer.proposal.id,
+      expires_at: checkoutExpiresAt(window),
+      metadata: {
+        paymentType: "CONTRACT_MILESTONE",
+        proposalId: offer.proposal.id,
+        jobId: offer.job.id,
+        clientId,
       },
-    ],
-    client_reference_id: offer.proposal.id,
-    expires_at: checkoutExpiresAt(),
-    metadata: {
-      paymentType: "CONTRACT_MILESTONE",
-      proposalId: offer.proposal.id,
-      jobId: offer.job.id,
-      clientId,
-    },
-    success_url: `${env.clientDashboard}/proposals/${offer.job.id}?payment=success`,
-    cancel_url: `${env.clientDashboard}/proposals/${offer.job.id}?payment=cancelled`,
-  });
+      success_url: `${env.clientDashboard}/proposals/${offer.job.id}?payment=success`,
+      cancel_url: `${env.clientDashboard}/proposals/${offer.job.id}?payment=cancelled`,
+    }),
+  );
 
   if (!session.url) throw new ApiError(502, "Stripe Checkout could not start.");
   return session.url;
@@ -326,32 +334,36 @@ export const createMilestoneFundingCheckout = async (
     throw new ApiError(409, "Client payment profile was not found.");
   }
 
-  const session = await stripe.checkout.sessions.create({
-    mode: "payment",
-    customer: milestone.customerId,
-    invoice_creation: { enabled: true },
-    line_items: [
-      {
-        quantity: 1,
-        price_data: {
-          currency: "usd",
-          unit_amount: milestone.milestoneAmountCents,
-          product_data: { name: milestone.milestoneTitle },
+  const customerId = milestone.customerId;
+  const session = await createCheckoutSession(
+    ["milestone", milestone.milestoneId],
+    (window) => ({
+      mode: "payment",
+      customer: customerId,
+      invoice_creation: { enabled: true },
+      line_items: [
+        {
+          quantity: 1,
+          price_data: {
+            currency: "usd",
+            unit_amount: milestone.milestoneAmountCents,
+            product_data: { name: milestone.milestoneTitle },
+          },
         },
+      ],
+      client_reference_id: milestone.milestoneId,
+      expires_at: checkoutExpiresAt(window),
+      metadata: {
+        paymentType: "CONTRACT_MILESTONE_FUNDING",
+        contractId: milestone.contractId,
+        milestoneId: milestone.milestoneId,
+        clientId,
+        requirements: requirements ?? "",
       },
-    ],
-    client_reference_id: milestone.milestoneId,
-    expires_at: checkoutExpiresAt(),
-    metadata: {
-      paymentType: "CONTRACT_MILESTONE_FUNDING",
-      contractId: milestone.contractId,
-      milestoneId: milestone.milestoneId,
-      clientId,
-      requirements: requirements ?? "",
-    },
-    success_url: `${env.clientDashboard}/contracts?contractId=${milestone.contractId}&funding=success`,
-    cancel_url: `${env.clientDashboard}/contracts?contractId=${milestone.contractId}&funding=cancelled`,
-  });
+      success_url: `${env.clientDashboard}/contracts?contractId=${milestone.contractId}&funding=success`,
+      cancel_url: `${env.clientDashboard}/contracts?contractId=${milestone.contractId}&funding=cancelled`,
+    }),
+  );
 
   if (!session.url) throw new ApiError(502, "Stripe Checkout could not start.");
   return session.url;

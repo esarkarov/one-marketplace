@@ -307,6 +307,11 @@ describe("POST /connects/checkout", () => {
         cancel_url:
           "http://localhost:3998/settings?section=connects&payment=cancelled",
       }),
+      {
+        idempotencyKey: expect.stringMatching(
+          /^checkout:connects:[^:]+:\d+:\d+:\d+:[0-9a-f]{32}$/,
+        ),
+      },
     );
   });
 
@@ -384,12 +389,24 @@ describe("connects checkout account write", () => {
     const first = await checkout();
 
     expect(first.status).toBe(200);
-    expect(mocks.customersCreate).toHaveBeenCalledWith({
-      email: `${freelancerId}@example.test`,
-      metadata: { freelancerId },
-    });
+    expect(mocks.customersCreate).toHaveBeenCalledWith(
+      {
+        email: `${freelancerId}@example.test`,
+        metadata: { freelancerId },
+      },
+      {
+        idempotencyKey: expect.stringMatching(
+          new RegExp(`^customer:${freelancerId}:\\d+:[0-9a-f]{32}$`),
+        ),
+      },
+    );
     expect(mocks.sessionsCreate).toHaveBeenCalledWith(
       expect.objectContaining({ customer: customerId }),
+      {
+        idempotencyKey: expect.stringMatching(
+          new RegExp(`^checkout:connects:${freelancerId}:\\d+:\\d+:`),
+        ),
+      },
     );
     const stored = await accountRow(freelancerId);
     expect(stored.stripe_customer_id).toBe(customerId);

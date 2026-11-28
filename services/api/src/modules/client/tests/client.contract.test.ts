@@ -583,10 +583,17 @@ describe("client account writes", () => {
       .set(as(clientId));
 
     expect(first.status).toBe(200);
-    expect(mocks.customersCreate).toHaveBeenCalledWith({
-      email: `${clientId}@example.test`,
-      metadata: { accountId: clientId, role: "CLIENT" },
-    });
+    expect(mocks.customersCreate).toHaveBeenCalledWith(
+      {
+        email: `${clientId}@example.test`,
+        metadata: { accountId: clientId, role: "CLIENT" },
+      },
+      {
+        idempotencyKey: expect.stringMatching(
+          new RegExp(`^customer:${clientId}:\\d+:[0-9a-f]{32}$`),
+        ),
+      },
+    );
     const stored = await accountRow(clientId);
     expect(stored.stripe_customer_id).toBe(customerId);
     expect(stored.updated_at.getTime()).toBeGreaterThanOrEqual(startedAt);

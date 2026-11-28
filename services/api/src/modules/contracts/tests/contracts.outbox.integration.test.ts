@@ -69,7 +69,10 @@ vi.mock("@/modules/messaging/messaging.socket.js", async (importOriginal) => ({
   emitConversationUpdate: mocks.emitConversationUpdate,
 }));
 
+import { logger } from "@/config/logger.js";
 import { db, pool } from "@/database/client.js";
+import { notificationEnvelopeSchema } from "@/infrastructure/events/notification.envelope.js";
+import { OutboxPayloadError } from "@/modules/outbox/utils/outbox.errors.js";
 import { notificationEventId } from "@/modules/notification-store/index.js";
 import {
   acceptOffer,
@@ -523,6 +526,65 @@ describe("outbox insert failure inside a business transaction", () => {
     await expect(
       acceptOffer(fixture.ownerId, fixture.contractId, undefined),
     ).rejects.toThrow("injected failure");
+
+    expect((await businessState(fixture)).contract).toBe("PENDING");
+    expect(await outboxRows(acceptedIds(fixture.contractId))).toEqual([]);
+    expect(mocks.sendNotification).not.toHaveBeenCalled();
+  });
+});
+
+describe("invalid outbox payload inside a business transaction", () => {
+  const rejectEveryPayload = () => {
+    const schema = notificationEnvelopeSchema.shape.payload;
+    const original = schema.safeParse.bind(schema);
+    return vi.spyOn(schema, "safeParse").mockImplementation(() => original({}));
+  };
+
+  it("mode shadow: logs outbox.enqueue.failed, commits the acceptance and sends directly", async () => {
+    setOutboxMode("shadow");
+    const fixture = await seed({
+      contractStatus: "PENDING",
+      milestone: { status: "PENDING", funded: true },
+    });
+    const warn = vi.spyOn(logger, "warn");
+    const parse = rejectEveryPayload();
+
+    try {
+      await acceptOffer(fixture.ownerId, fixture.contractId, undefined);
+    } finally {
+      parse.mockRestore();
+    }
+
+    const ids = acceptedIds(fixture.contractId);
+    touchedEventIds.push(...ids);
+    expect((await businessState(fixture)).contract).toBe("ACTIVE");
+    expect(await outboxRows(ids)).toEqual([]);
+    expect(mocks.sendNotification).toHaveBeenCalledTimes(ids.length);
+    expect(
+      warn.mock.calls.filter(
+        ([entry]) =>
+          (entry as { eventName?: string }).eventName ===
+          "outbox.enqueue.failed",
+      ),
+    ).toHaveLength(ids.length);
+    warn.mockRestore();
+  });
+
+  it("mode on: throws OutboxPayloadError and rolls the acceptance back", async () => {
+    setOutboxMode("on");
+    const fixture = await seed({
+      contractStatus: "PENDING",
+      milestone: { status: "PENDING", funded: true },
+    });
+    const parse = rejectEveryPayload();
+
+    try {
+      await expect(
+        acceptOffer(fixture.ownerId, fixture.contractId, undefined),
+      ).rejects.toBeInstanceOf(OutboxPayloadError);
+    } finally {
+      parse.mockRestore();
+    }
 
     expect((await businessState(fixture)).contract).toBe("PENDING");
     expect(await outboxRows(acceptedIds(fixture.contractId))).toEqual([]);

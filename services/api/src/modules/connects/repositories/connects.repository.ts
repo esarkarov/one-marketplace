@@ -239,3 +239,15 @@ export const insertAgencyPurchaseIfNew = async (
     .returning();
   return purchase;
 };
+
+export const countConnectsPurchases = async (
+  executor: DbExecutor,
+  owner: ConnectsOwner,
+) => {
+  const [row] = await executor
+    .select({ count: sql<number>`count(*)::int` })
+    .from(connects_purchase_history)
+    .innerJoin(connects, eq(connects.id, connects_purchase_history.connects_id))
+    .where(ownerFilter(owner));
+  return row?.count ?? 0;
+};

@@ -94,12 +94,16 @@ describe("log event counter", () => {
     expect(await dataPoints("app.log.events")).toEqual([]);
   });
 
-  it("allowlists the 12 evaluated names and the five wave one names", () => {
-    expect(COUNTED_LOG_EVENTS.size).toBe(21);
+  it("allowlists the evaluated, wave one, outbox and Clerk names", () => {
+    expect(COUNTED_LOG_EVENTS.size).toBe(22);
   });
 
   it("counts the outbox post-commit enqueue fallback", () => {
     expect(COUNTED_LOG_EVENTS.has("outbox.enqueue.failed")).toBe(true);
+  });
+
+  it("counts Clerk token verification outages", () => {
+    expect(COUNTED_LOG_EVENTS.has("auth.clerk.unavailable")).toBe(true);
   });
 });
 

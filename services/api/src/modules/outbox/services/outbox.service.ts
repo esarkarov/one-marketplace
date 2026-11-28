@@ -59,6 +59,27 @@ const defaultDeps: OutboxRelayDeps = {
 let lastStats: OutboxStats | undefined;
 let disabledWarned = false;
 
+const safeLog = async (write: () => unknown): Promise<void> => {
+  try {
+    await write();
+  } catch {
+    return;
+  }
+};
+
+const logEnqueueFailed = (notificationType: string, error: unknown) =>
+  safeLog(() =>
+    logger.warn({
+      message: "Outbox enqueue failed; sending directly",
+      eventName: "outbox.enqueue.failed",
+      attributes: {
+        "notification.type": notificationType,
+        "error.type": error instanceof Error ? error.name : "UnknownError",
+        ...errorLogAttributes(error),
+      },
+    }),
+  );
+
 export const resolveOutboxMode = (): OutboxMode =>
   isRabbitEnabled() ? env.outboxMode : "off";
 
@@ -70,7 +91,10 @@ export const enqueueNotification = async (
   if (mode === "off") return false;
   const { eventId, ...payload } = input;
   if (!payloadSchema.safeParse(payload).success) {
-    throw new OutboxPayloadError(input.type);
+    const error = new OutboxPayloadError(input.type);
+    if (mode === "on") throw error;
+    await logEnqueueFailed(input.type, error);
+    return false;
   }
   await insertOutboxEvent(executor, {
     eventId,
@@ -102,14 +126,6 @@ const errorCode = (error: unknown): string =>
     errorCodeForLog(error) ??
       (error instanceof Error ? error.name : "UnknownError"),
   );
-
-const safeLog = async (write: () => unknown): Promise<void> => {
-  try {
-    await write();
-  } catch {
-    return;
-  }
-};
 
 const logDead = (event: ClaimedOutboxEvent, reason: string) =>
   safeLog(() =>
@@ -153,17 +169,7 @@ export const enqueueNotificationAfterCommit = async (
   try {
     return await enqueueNotification(db, input);
   } catch (error) {
-    await safeLog(() =>
-      logger.warn({
-        message: "Outbox enqueue failed; sending directly",
-        eventName: "outbox.enqueue.failed",
-        attributes: {
-          "notification.type": input.type,
-          "error.type": error instanceof Error ? error.name : "UnknownError",
-          ...errorLogAttributes(error),
-        },
-      }),
-    );
+    await logEnqueueFailed(input.type, error);
     return false;
   }
 };

@@ -35,6 +35,7 @@ import {
 import { ApiError } from "@/shared/errors/api-error.js";
 import { env } from "@/config/env.js";
 import { stripe } from "@/infrastructure/payments/stripe.client.js";
+import { createStripeCustomer } from "@/infrastructure/payments/stripe.idempotency.js";
 import { invalidateAccountAuthCache } from "@/infrastructure/cache/account-auth.cache.js";
 import type {
   ClientCompletedContract,
@@ -275,7 +276,7 @@ export const getClientFinanceManagementUrl = async (
 
   let customerId = account.stripeCustomerId;
   if (!customerId) {
-    const customer = await stripe.customers.create({
+    const customer = await createStripeCustomer(clientId, {
       email: account.email,
       metadata: { accountId: clientId, role: "CLIENT" },
     });

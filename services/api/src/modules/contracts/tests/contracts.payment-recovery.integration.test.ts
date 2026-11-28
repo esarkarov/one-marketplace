@@ -3,6 +3,7 @@ import { and, eq } from "drizzle-orm";
 import type Stripe from "stripe";
 import {
   afterAll,
+  afterEach,
   beforeAll,
   beforeEach,
   describe,
@@ -1157,26 +1158,79 @@ describe("checkout sessions", () => {
     expect(mocks.sessionsCreate).not.toHaveBeenCalled();
   });
 
-  it("creates a contract session expiring between 30 minutes and 24 hours, with a reference and no idempotency key", async () => {
+  const WINDOW_MS = 10 * 60_000;
+  const midWindow = () =>
+    Math.floor(Date.now() / WINDOW_MS) * WINDOW_MS + WINDOW_MS / 2;
+  const sessionKey = (call: number) =>
+    (
+      mocks.sessionsCreate.mock.calls[call]?.[1] as {
+        idempotencyKey: string;
+      }
+    ).idempotencyKey;
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("creates a contract session expiring between 35 and 45 minutes, with a reference and a key derived from the proposal", async () => {
     const offer = await seedOffer();
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(midWindow());
     const before = Math.floor(Date.now() / 1000);
 
     await createContractCheckout(offer.clientId, offer.proposalId);
 
     expect(mocks.sessionsCreate).toHaveBeenCalledTimes(1);
     const call = mocks.sessionsCreate.mock.calls[0]!;
-    expect(call).toHaveLength(1);
     expect(call[0].client_reference_id).toBe(offer.proposalId);
-    expect(call[0].expires_at).toBeGreaterThan(before + 30 * 60);
-    expect(call[0].expires_at).toBeLessThan(before + 24 * 60 * 60);
+    expect(call[0].expires_at).toBeGreaterThanOrEqual(before + 35 * 60);
+    expect(call[0].expires_at).toBeLessThanOrEqual(before + 45 * 60);
+    expect(sessionKey(0)).toMatch(
+      new RegExp(
+        `^checkout:contract-offer:${offer.proposalId}:\\d+:[0-9a-f]{32}$`,
+      ),
+    );
   });
 
-  it("creates a milestone funding session with the same expiry rules", async () => {
+  it("sends the same contract session key and parameters when the same offer checkout is repeated", async () => {
+    const offer = await seedOffer();
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(midWindow());
+
+    await createContractCheckout(offer.clientId, offer.proposalId);
+    vi.setSystemTime(Date.now() + 60_000);
+    await createContractCheckout(offer.clientId, offer.proposalId);
+
+    expect(sessionKey(1)).toBe(sessionKey(0));
+    expect(mocks.sessionsCreate.mock.calls[1]![0]).toEqual(
+      mocks.sessionsCreate.mock.calls[0]![0],
+    );
+  });
+
+  it("sends different contract session keys for another proposal or the next window", async () => {
+    const offer = await seedOffer();
+    const other = await seedOffer();
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const start = midWindow();
+    vi.setSystemTime(start);
+
+    await createContractCheckout(offer.clientId, offer.proposalId);
+    await createContractCheckout(other.clientId, other.proposalId);
+    vi.setSystemTime(start + WINDOW_MS);
+    await createContractCheckout(offer.clientId, offer.proposalId);
+
+    expect(new Set([0, 1, 2].map(sessionKey)).size).toBe(3);
+  });
+
+  it("creates a milestone funding session with the same expiry rules and a key derived from the milestone", async () => {
     const offer = await seedOffer();
     await createContractFromPayment(paymentSession(offer));
     const [contract] = await contractsOfJob(offer.jobId);
     await acceptContract(contract!.id, offer.ownerId);
     const second = await readyForSecondFunding(contract!.id);
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const start = midWindow();
+    vi.setSystemTime(start);
     const before = Math.floor(Date.now() / 1000);
 
     await createMilestoneFundingCheckout(
@@ -1184,11 +1238,56 @@ describe("checkout sessions", () => {
       contract!.id,
       second.id,
     );
+    await createMilestoneFundingCheckout(
+      offer.clientId,
+      contract!.id,
+      second.id,
+    );
+    await createMilestoneFundingCheckout(
+      offer.clientId,
+      contract!.id,
+      second.id,
+      "Ship the beta",
+    );
+    vi.setSystemTime(start + WINDOW_MS);
+    await createMilestoneFundingCheckout(
+      offer.clientId,
+      contract!.id,
+      second.id,
+    );
 
     const call = mocks.sessionsCreate.mock.calls[0]!;
-    expect(call).toHaveLength(1);
     expect(call[0].client_reference_id).toBe(second.id);
-    expect(call[0].expires_at).toBeGreaterThan(before + 30 * 60);
-    expect(call[0].expires_at).toBeLessThan(before + 24 * 60 * 60);
+    expect(call[0].expires_at).toBeGreaterThanOrEqual(before + 35 * 60);
+    expect(call[0].expires_at).toBeLessThanOrEqual(before + 45 * 60);
+    expect(sessionKey(0)).toMatch(
+      new RegExp(`^checkout:milestone:${second.id}:\\d+:[0-9a-f]{32}$`),
+    );
+    expect(sessionKey(1)).toBe(sessionKey(0));
+    expect(sessionKey(2)).not.toBe(sessionKey(0));
+    expect(sessionKey(3)).not.toBe(sessionKey(0));
+    expect(sessionKey(3)).not.toBe(sessionKey(2));
+  });
+
+  it("never shares a key between the offer checkout and a milestone funding checkout", async () => {
+    const offer = await seedOffer();
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(midWindow());
+    await createContractCheckout(offer.clientId, offer.proposalId);
+    vi.useRealTimers();
+    await createContractFromPayment(paymentSession(offer));
+    const [contract] = await contractsOfJob(offer.jobId);
+    await acceptContract(contract!.id, offer.ownerId);
+    const second = await readyForSecondFunding(contract!.id);
+
+    await createMilestoneFundingCheckout(
+      offer.clientId,
+      contract!.id,
+      second.id,
+    );
+
+    expect(sessionKey(0).split(":")[1]).toBe("contract-offer");
+    expect(sessionKey(1).split(":")[1]).toBe("milestone");
+    expect(sessionKey(1)).not.toBe(sessionKey(0));
   });
 });

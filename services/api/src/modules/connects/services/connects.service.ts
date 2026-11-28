@@ -16,6 +16,7 @@ import {
 } from "@/shared/validation/utils/pagination.utils.js";
 import { setStripeCustomerId } from "@/modules/auth/index.js";
 import {
+  countConnectsPurchases,
   creditConnects,
   findAgencyConnectsBalance,
   findAgencyConnectsHistory,
@@ -35,7 +36,10 @@ import {
   cacheSetEx,
 } from "@/infrastructure/cache/fail-open.cache.js";
 import { env } from "@/config/env.js";
-import { stripe } from "@/infrastructure/payments/stripe.client.js";
+import {
+  createCheckoutSession,
+  createStripeCustomer,
+} from "@/infrastructure/payments/stripe.idempotency.js";
 
 export const cacheFreelancerConnects = (
   freelancerId: string,
@@ -179,7 +183,7 @@ export const createConnectsCheckout = async (
   let customerId = account.stripe_customer_id;
 
   if (!customerId) {
-    const customer = await stripe.customers.create({
+    const customer = await createStripeCustomer(freelancerId, {
       email: account.email,
       metadata: { freelancerId },
     });
@@ -188,26 +192,34 @@ export const createConnectsCheckout = async (
     await setStripeCustomerId(db, freelancerId, customerId);
   }
 
-  const session = await stripe.checkout.sessions.create({
-    mode: "payment",
-    customer: customerId,
-    line_items: [
-      {
-        quantity: 1,
-        price_data: {
-          currency: "usd",
-          unit_amount: CONNECTS_PLANS[purchasedConnects],
-          product_data: { name: `${purchasedConnects} Connects` },
-        },
-      },
-    ],
-    metadata: {
+  const session = await createCheckoutSession(
+    [
+      "connects",
       freelancerId,
-      purchasedConnects: String(purchasedConnects),
-    },
-    success_url: `${env.freelancerDashboard}/settings?section=connects&payment=success`,
-    cancel_url: `${env.freelancerDashboard}/settings?section=connects&payment=cancelled`,
-  });
+      String(purchasedConnects),
+      String(await countConnectsPurchases(db, { freelancerId })),
+    ],
+    () => ({
+      mode: "payment",
+      customer: customerId,
+      line_items: [
+        {
+          quantity: 1,
+          price_data: {
+            currency: "usd",
+            unit_amount: CONNECTS_PLANS[purchasedConnects],
+            product_data: { name: `${purchasedConnects} Connects` },
+          },
+        },
+      ],
+      metadata: {
+        freelancerId,
+        purchasedConnects: String(purchasedConnects),
+      },
+      success_url: `${env.freelancerDashboard}/settings?section=connects&payment=success`,
+      cancel_url: `${env.freelancerDashboard}/settings?section=connects&payment=cancelled`,
+    }),
+  );
   if (!session.url) throw new ApiError(502, "Stripe Checkout could not start.");
   return session.url;
 };
@@ -265,7 +277,7 @@ export const createAgencyConnectsCheckout = async (
   let customerId = account.stripe_customer_id;
 
   if (!customerId) {
-    const customer = await stripe.customers.create({
+    const customer = await createStripeCustomer(ownerId, {
       email: account.email,
       metadata: { ownerId, agencyId },
     });
@@ -274,26 +286,34 @@ export const createAgencyConnectsCheckout = async (
     await setStripeCustomerId(db, ownerId, customerId);
   }
 
-  const session = await stripe.checkout.sessions.create({
-    mode: "payment",
-    customer: customerId,
-    line_items: [
-      {
-        quantity: 1,
-        price_data: {
-          currency: "usd",
-          unit_amount: CONNECTS_PLANS[purchasedConnects],
-          product_data: { name: `${purchasedConnects} Agency Connects` },
-        },
-      },
-    ],
-    metadata: {
+  const session = await createCheckoutSession(
+    [
+      "agency-connects",
       agencyId,
-      purchasedConnects: String(purchasedConnects),
-    },
-    success_url: `${env.agencyDashboard}/finances?section=connects&payment=success`,
-    cancel_url: `${env.agencyDashboard}/finances?section=connects&payment=cancelled`,
-  });
+      String(purchasedConnects),
+      String(await countConnectsPurchases(db, { agencyId })),
+    ],
+    () => ({
+      mode: "payment",
+      customer: customerId,
+      line_items: [
+        {
+          quantity: 1,
+          price_data: {
+            currency: "usd",
+            unit_amount: CONNECTS_PLANS[purchasedConnects],
+            product_data: { name: `${purchasedConnects} Agency Connects` },
+          },
+        },
+      ],
+      metadata: {
+        agencyId,
+        purchasedConnects: String(purchasedConnects),
+      },
+      success_url: `${env.agencyDashboard}/finances?section=connects&payment=success`,
+      cancel_url: `${env.agencyDashboard}/finances?section=connects&payment=cancelled`,
+    }),
+  );
   if (!session.url) throw new ApiError(502, "Stripe Checkout could not start.");
   return session.url;
 };
