@@ -24,6 +24,10 @@ import {
 import { findPurchaseIdByPaymentId } from "@/modules/connects/repositories/connects.repository.js";
 import { isConnectsPlan } from "@/modules/connects/utils/connects.plans.js";
 import {
+  handleStripeEventOnce,
+  type MarkStripeEventProcessed,
+} from "@/modules/stripe-events/index.js";
+import {
   completeAgencyConnectsPurchase,
   completeConnectsPurchase,
 } from "./connects.service.js";
@@ -128,15 +132,11 @@ const creditOrRefund = async (
   }
 };
 
-export const handleConnectsWebhook = async (
+const handleConnectsEvent = async (
   request: StripeWebhookRequest,
+  event: Stripe.Event,
+  markProcessed: MarkStripeEventProcessed | undefined,
 ): Promise<void> => {
-  const event = await verifyStripeWebhook(request, {
-    secret: env.stripeConnectsWebhookSecret,
-    source: "stripe",
-    missingMessage: "Invalid Stripe webhook.",
-  });
-
   if (event.type === "checkout.session.completed") {
     const session = event.data.object;
     const purchasedConnects = Number(session.metadata?.purchasedConnects);
@@ -154,6 +154,7 @@ export const handleConnectsWebhook = async (
               freelancerId,
               purchasedConnects,
               session.id,
+              markProcessed,
             ),
           session,
           event.id,
@@ -179,6 +180,7 @@ export const handleConnectsWebhook = async (
               agencyId,
               purchasedConnects,
               session.id,
+              markProcessed,
             ),
           session,
           event.id,
@@ -200,4 +202,18 @@ export const handleConnectsWebhook = async (
       }
     }
   }
+};
+
+export const handleConnectsWebhook = async (
+  request: StripeWebhookRequest,
+): Promise<void> => {
+  const event = await verifyStripeWebhook(request, {
+    secret: env.stripeConnectsWebhookSecret,
+    source: "stripe",
+    missingMessage: "Invalid Stripe webhook.",
+  });
+
+  await handleStripeEventOnce("CONNECTS", event, (markProcessed) =>
+    handleConnectsEvent(request, event, markProcessed),
+  );
 };

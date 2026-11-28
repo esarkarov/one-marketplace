@@ -86,6 +86,7 @@ describe("connects webhook events", () => {
       "frl_1",
       PLAN,
       "cs_1",
+      undefined,
     );
     expect(mocks.completeAgency).not.toHaveBeenCalled();
     expect(mocks.info).toHaveBeenCalledTimes(1);
@@ -115,7 +116,12 @@ describe("connects webhook events", () => {
     );
 
     expect(response.status).toBe(200);
-    expect(mocks.completeAgency).toHaveBeenCalledWith("agc_1", PLAN, "cs_1");
+    expect(mocks.completeAgency).toHaveBeenCalledWith(
+      "agc_1",
+      PLAN,
+      "cs_1",
+      undefined,
+    );
     expect(mocks.completeFreelancer).not.toHaveBeenCalled();
     expect(mocks.info).toHaveBeenCalledWith({
       message: "Payment succeeded",

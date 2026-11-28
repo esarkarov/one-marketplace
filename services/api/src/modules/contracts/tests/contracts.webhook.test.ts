@@ -172,7 +172,10 @@ describe("contract webhook signature verification", () => {
       "good",
       "whsec_contracts",
     );
-    expect(mocks.createContractFromPayment).toHaveBeenCalledWith(session);
+    expect(mocks.createContractFromPayment).toHaveBeenCalledWith(
+      session,
+      undefined,
+    );
     expect(mocks.warn).not.toHaveBeenCalled();
   });
 
@@ -191,6 +194,7 @@ describe("contract webhook signature verification", () => {
     expect(response.status).toBe(200);
     expect(mocks.fundContractMilestoneFromPayment).toHaveBeenCalledWith(
       session,
+      undefined,
     );
     expect(mocks.createContractFromPayment).not.toHaveBeenCalled();
   });
@@ -206,7 +210,10 @@ describe("contract webhook signature verification", () => {
 
     expect(response.status).toBe(200);
     expect(response.body).toEqual({ received: true });
-    expect(mocks.createContractFromPayment).toHaveBeenCalledWith(session);
+    expect(mocks.createContractFromPayment).toHaveBeenCalledWith(
+      session,
+      undefined,
+    );
     expect(mocks.fundContractMilestoneFromPayment).not.toHaveBeenCalled();
   });
 

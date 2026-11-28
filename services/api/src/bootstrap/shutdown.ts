@@ -21,6 +21,10 @@ import {
   stopPayoutCron,
   waitForPayoutRun,
 } from "@/modules/payouts/payouts.cron.js";
+import {
+  stopStripeEventRetentionCron,
+  waitForStripeEventRetentionRun,
+} from "@/modules/stripe-events/index.js";
 import { closeAllSseStreams } from "@/middleware/utils/sse-streams.utils.js";
 import { errorLogAttributes } from "@/shared/logging/sanitize-log.js";
 import { getHttpServer } from "./http-server.js";
@@ -91,6 +95,13 @@ const drainOutboxRelayRun = (): Promise<void> =>
     waitForOutboxRelayRun,
     "Outbox relay run still in flight at shutdown. Continuing.",
     "system.shutdown.outbox_relay_run_timeout",
+  );
+
+const drainStripeEventRetentionRun = (): Promise<void> =>
+  drainRun(
+    waitForStripeEventRetentionRun,
+    "Stripe event retention run still in flight at shutdown. Continuing.",
+    "system.shutdown.stripe_event_retention_run_timeout",
   );
 
 let httpClosed: Promise<Error | undefined> | undefined;
@@ -206,12 +217,14 @@ export const shutdown = async (reason: ShutdownReason): Promise<void> => {
     return stopRefundReconciliationCron();
   });
   await runStep("outbox relay", stopOutboxRelay);
+  await runStep("stripe event retention cron", stopStripeEventRetentionCron);
   await runStep("background runs", () =>
     Promise.all([
       drainPayoutRun(),
       drainRefundReconciliationRun(),
       drainOrphanPaymentDetectionRun(),
       drainOutboxRelayRun(),
+      drainStripeEventRetentionRun(),
     ]).then(() => undefined),
   );
   await runStep("http server", closeHttpServer);

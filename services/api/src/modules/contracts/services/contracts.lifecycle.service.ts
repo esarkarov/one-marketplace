@@ -57,6 +57,7 @@ import {
   recordFreelancerJobStarted,
   recordFreelancerReviewStats,
 } from "@/modules/contracts/repositories/contracts.state.repository.js";
+import type { MarkStripeEventProcessed } from "@/modules/stripe-events/index.js";
 import {
   logPaymentMismatch,
   refundContractFirstPayment,
@@ -472,6 +473,7 @@ export const cancelPendingContract = async (
 
 export const createContractFromPayment = async (
   session: Stripe.Checkout.Session,
+  markProcessed?: MarkStripeEventProcessed,
 ) => {
   if (
     session.payment_status !== "paid" ||
@@ -620,6 +622,8 @@ export const createContractFromPayment = async (
         },
         createdAt: new Date(),
       });
+
+      await markProcessed?.(transaction);
 
       return { kind: "created" as const, contractId: contract.id, notice };
     })

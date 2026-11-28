@@ -40,6 +40,7 @@ import {
   createCheckoutSession,
   createStripeCustomer,
 } from "@/infrastructure/payments/stripe.idempotency.js";
+import type { MarkStripeEventProcessed } from "@/modules/stripe-events/index.js";
 
 export const cacheFreelancerConnects = (
   freelancerId: string,
@@ -228,6 +229,7 @@ export const completeConnectsPurchase = async (
   freelancerId: string,
   purchasedConnects: ConnectsPlan,
   paymentId: string,
+  markProcessed?: MarkStripeEventProcessed,
 ) => {
   const balance = await db.transaction(async (transaction) => {
     await insertFreelancerConnectsIfAbsent(transaction, freelancerId, 0);
@@ -255,6 +257,8 @@ export const completeConnectsPurchase = async (
       description: `Purchased ${purchasedConnects} Connects`,
       amount: purchasedConnects,
     });
+
+    await markProcessed?.(transaction);
 
     return updatedBalance;
   });
@@ -322,6 +326,7 @@ export const completeAgencyConnectsPurchase = async (
   agencyId: string,
   purchasedConnects: ConnectsPlan,
   paymentId: string,
+  markProcessed?: MarkStripeEventProcessed,
 ) => {
   const balance = await db.transaction(async (transaction) => {
     await insertAgencyConnectsIfAbsent(transaction, agencyId, 0);
@@ -349,6 +354,8 @@ export const completeAgencyConnectsPurchase = async (
       description: `Purchased ${purchasedConnects} Connects`,
       amount: purchasedConnects,
     });
+
+    await markProcessed?.(transaction);
 
     return updatedBalance;
   });

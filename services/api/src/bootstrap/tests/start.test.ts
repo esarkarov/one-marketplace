@@ -13,6 +13,7 @@ const hoisted = vi.hoisted(() => ({
   initializeMessagingSocket: vi.fn(),
   startPayoutCron: vi.fn(),
   startRefundReconciliationCron: vi.fn(),
+  startStripeEventRetentionCron: vi.fn(),
   registerNotificationsPush: vi.fn(),
   handleFatalError: vi.fn(),
   exitWithFlush: vi.fn(),
@@ -95,6 +96,9 @@ vi.mock("@/modules/contracts/index.js", () => ({
   startRefundReconciliationCron: hoisted.startRefundReconciliationCron,
   startOrphanPaymentDetectionCron: () => undefined,
 }));
+vi.mock("@/modules/stripe-events/index.js", () => ({
+  startStripeEventRetentionCron: hoisted.startStripeEventRetentionCron,
+}));
 vi.mock("@/bootstrap/crash-handlers.js", () => ({
   handleFatalError: hoisted.handleFatalError,
 }));
@@ -146,6 +150,9 @@ describe("startup order and failures", () => {
     hoisted.startRefundReconciliationCron.mockReset().mockImplementation(() => {
       hoisted.order.push("refund-cron");
     });
+    hoisted.startStripeEventRetentionCron.mockReset().mockImplementation(() => {
+      hoisted.order.push("stripe-event-retention-cron");
+    });
     hoisted.registerNotificationsPush.mockReset().mockImplementation(() => {
       hoisted.order.push("push");
     });
@@ -174,6 +181,7 @@ describe("startup order and failures", () => {
       "socket",
       "cron",
       "refund-cron",
+      "stripe-event-retention-cron",
     ]);
     expect(hoisted.pingDatabase.mock.invocationCallOrder[0]!).toBeLessThan(
       hoisted.connectRedis.mock.invocationCallOrder[0]!,
@@ -215,6 +223,7 @@ describe("startup order and failures", () => {
         "socket",
         "cron",
         "refund-cron",
+        "stripe-event-retention-cron",
       ]);
       expect(hoisted.registerOutboxGauges).not.toHaveBeenCalled();
     },
@@ -288,6 +297,7 @@ describe("startup order and failures", () => {
     expect(hoisted.initializeMessagingSocket).not.toHaveBeenCalled();
     expect(hoisted.startPayoutCron).not.toHaveBeenCalled();
     expect(hoisted.startRefundReconciliationCron).not.toHaveBeenCalled();
+    expect(hoisted.startStripeEventRetentionCron).not.toHaveBeenCalled();
     expect(hoisted.stopDeadLetterMonitor).toHaveBeenCalledTimes(1);
     expect(hoisted.exitWithFlush).toHaveBeenCalledTimes(1);
     expect(hoisted.exitWithFlush).toHaveBeenCalledWith(1);

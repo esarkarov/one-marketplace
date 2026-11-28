@@ -94,8 +94,18 @@ describe("log event counter", () => {
     expect(await dataPoints("app.log.events")).toEqual([]);
   });
 
-  it("allowlists the evaluated, wave one, outbox and Clerk names", () => {
-    expect(COUNTED_LOG_EVENTS.size).toBe(22);
+  it("allowlists the evaluated, wave one, outbox, Clerk and Stripe inbox names", () => {
+    expect(COUNTED_LOG_EVENTS.size).toBe(27);
+  });
+
+  it.each([
+    "stripe.event.dedupe_hit",
+    "stripe.event.failed",
+    "stripe.event.claim_lost",
+    "stripe.event.inbox_unavailable",
+    "stripe.event.prune_failed",
+  ])("counts the Stripe event inbox log %s", (eventName) => {
+    expect(COUNTED_LOG_EVENTS.has(eventName)).toBe(true);
   });
 
   it("counts the outbox post-commit enqueue fallback", () => {

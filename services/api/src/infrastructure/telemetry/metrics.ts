@@ -28,6 +28,11 @@ export const COUNTED_LOG_EVENTS: ReadonlySet<string> = new Set([
   "outbox.event.dead",
   "outbox.enqueue.failed",
   "auth.clerk.unavailable",
+  "stripe.event.dedupe_hit",
+  "stripe.event.failed",
+  "stripe.event.claim_lost",
+  "stripe.event.inbox_unavailable",
+  "stripe.event.prune_failed",
 ]);
 
 export interface ExternalCall {

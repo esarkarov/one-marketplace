@@ -31,6 +31,7 @@ export const tableOwners: Record<string, string> = {
   notifications: "notification-store",
 
   outbox_events: "outbox",
+  stripe_events: "stripe-events",
 
   contractStatus: "contracts",
   contractMilestoneStatus: "contracts",

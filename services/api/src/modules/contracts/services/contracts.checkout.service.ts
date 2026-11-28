@@ -38,6 +38,7 @@ import {
   pushContractNotice,
 } from "@/modules/contracts/utils/contracts.notices.js";
 import { currentWebhookEventId } from "@/modules/contracts/utils/contracts.webhook-context.js";
+import type { MarkStripeEventProcessed } from "@/modules/stripe-events/index.js";
 
 const CHECKOUT_SESSION_TTL_SECONDS = 35 * 60;
 
@@ -371,6 +372,7 @@ export const createMilestoneFundingCheckout = async (
 
 export const fundContractMilestoneFromPayment = async (
   session: Stripe.Checkout.Session,
+  markProcessed?: MarkStripeEventProcessed,
 ) => {
   if (
     session.payment_status !== "paid" ||
@@ -474,6 +476,7 @@ export const fundContractMilestoneFromPayment = async (
       },
       createdAt: now,
     });
+    await markProcessed?.(transaction);
     return { notice };
   });
 

@@ -40,6 +40,7 @@ import {
   waitForOutboxRelayRun,
 } from "@/modules/outbox/index.js";
 import { startPayoutCron } from "@/modules/payouts/payouts.cron.js";
+import { startStripeEventRetentionCron } from "@/modules/stripe-events/index.js";
 import { handleFatalError } from "./crash-handlers.js";
 import { setHttpServer } from "./http-server.js";
 import {
@@ -91,6 +92,7 @@ export const start = async (): Promise<void> => {
   startPayoutCron();
   startRefundReconciliationCron();
   startOrphanPaymentDetectionCron();
+  startStripeEventRetentionCron();
   void logger.info({
     message: `${SERVICE_NAME} listening`,
     eventName: "system.startup",

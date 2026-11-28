@@ -7,6 +7,8 @@ const hoisted = vi.hoisted(() => ({
   rabbitOrder: [] as string[],
   outboxOrder: [] as string[],
   waitForOutboxRun: vi.fn(),
+  retentionOrder: [] as string[],
+  waitForRetentionRun: vi.fn(),
   waitForPayoutRun: vi.fn(),
   waitForRefundRun: vi.fn(),
   poolEnd: vi.fn(),
@@ -62,6 +64,12 @@ vi.mock("@/modules/outbox/index.js", () => ({
   },
   waitForOutboxRelayRun: hoisted.waitForOutboxRun,
 }));
+vi.mock("@/modules/stripe-events/index.js", () => ({
+  stopStripeEventRetentionCron: async () => {
+    hoisted.retentionOrder.push("stop-retention-cron");
+  },
+  waitForStripeEventRetentionRun: hoisted.waitForRetentionRun,
+}));
 vi.mock("@/modules/notifications/notifications.consumer.js", () => ({
   stopNotificationConsumer: async () => {
     hoisted.rabbitOrder.push("stop-consumer");
@@ -101,6 +109,8 @@ describe("shutdown payout drain", () => {
     hoisted.rabbitOrder.length = 0;
     hoisted.outboxOrder.length = 0;
     hoisted.waitForOutboxRun.mockReset().mockResolvedValue(undefined);
+    hoisted.retentionOrder.length = 0;
+    hoisted.waitForRetentionRun.mockReset().mockResolvedValue(undefined);
     hoisted.warn.mockReset().mockResolvedValue(undefined);
     hoisted.waitForRefundRun.mockReset().mockResolvedValue(undefined);
     hoisted.waitForPayoutRun.mockReset().mockResolvedValue(undefined);
@@ -157,6 +167,56 @@ describe("shutdown payout drain", () => {
       "stop-monitor",
       "close-rabbit",
     ]);
+  });
+
+  it("stops the Stripe event retention cron and awaits its in-flight run before closing the pool", async () => {
+    let finish!: () => void;
+    hoisted.waitForRetentionRun.mockReturnValue(
+      new Promise<void>((resolve) => {
+        finish = () => {
+          hoisted.retentionOrder.push("retention-run-finished");
+          resolve();
+        };
+      }),
+    );
+    const { shutdown } = await import("@/bootstrap/shutdown.js");
+
+    const done = shutdown("SIGTERM");
+    await flush();
+    expect(hoisted.retentionOrder).toEqual(["stop-retention-cron"]);
+    expect(hoisted.order).not.toContain("pool-end");
+
+    finish();
+    await done;
+
+    expect(hoisted.retentionOrder).toEqual([
+      "stop-retention-cron",
+      "retention-run-finished",
+    ]);
+    expect(hoisted.order).toContain("pool-end");
+    expect(hoisted.warn).not.toHaveBeenCalled();
+    expect(exit).toHaveBeenCalledWith(0);
+  });
+
+  it("warns and still closes the pool when the retention run outlasts the drain timeout", async () => {
+    vi.useFakeTimers();
+    hoisted.waitForRetentionRun.mockReturnValue(
+      new Promise<void>(() => undefined),
+    );
+    const { shutdown, PAYOUT_DRAIN_TIMEOUT_MS } =
+      await import("@/bootstrap/shutdown.js");
+
+    const done = shutdown("SIGTERM");
+    await vi.advanceTimersByTimeAsync(PAYOUT_DRAIN_TIMEOUT_MS);
+    await done;
+
+    expect(hoisted.warn).toHaveBeenCalledWith(
+      expect.objectContaining({
+        eventName: "system.shutdown.stripe_event_retention_run_timeout",
+      }),
+    );
+    expect(hoisted.order).toContain("pool-end");
+    expect(exit).toHaveBeenCalledWith(0);
   });
 
   it("stops the outbox relay and awaits its in-flight run before closing RabbitMQ", async () => {

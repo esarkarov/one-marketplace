@@ -3,6 +3,7 @@ import {
   verifyStripeWebhook,
   type StripeWebhookRequest,
 } from "@/infrastructure/payments/stripe.webhook.js";
+import { handleStripeEventOnce } from "@/modules/stripe-events/index.js";
 import { completeIdentityVerification } from "./identity.service.js";
 
 export const handleIdentityWebhook = async (
@@ -14,7 +15,9 @@ export const handleIdentityWebhook = async (
     missingMessage: "Invalid Stripe Identity webhook.",
   });
 
-  if (event.type === "identity.verification_session.verified") {
-    await completeIdentityVerification(event.data.object);
-  }
+  await handleStripeEventOnce("IDENTITY", event, async () => {
+    if (event.type === "identity.verification_session.verified") {
+      await completeIdentityVerification(event.data.object);
+    }
+  });
 };

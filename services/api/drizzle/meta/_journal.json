@@ -85,6 +85,13 @@
       "when": 1795801031439,
       "tag": "0011_outbox_events",
       "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1795903258999,
+      "tag": "0012_stripe_events",
+      "breakpoints": true
     }
   ]
 }

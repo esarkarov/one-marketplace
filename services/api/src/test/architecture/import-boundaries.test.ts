@@ -26,6 +26,7 @@ const moduleLayers: Record<string, number> = {
   health: 0,
   "notification-store": 0,
   outbox: 0,
+  "stripe-events": 0,
   admin: 1,
   client: 1,
   identity: 1,

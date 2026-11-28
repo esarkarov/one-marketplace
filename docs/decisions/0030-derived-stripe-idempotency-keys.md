@@ -41,3 +41,7 @@ The roadmap (`docs/research/backend-evolution/04-learning-roadmap.md`, 2.1; `03-
 - Mutation checks: a random suffix on the checkout key fails 7 tests across the three files above; dropping the window from the customer key fails 5.
 - Review (2026-11-29): reviewer and architect both asked for the customer window and for a way out of the Connects block; both are applied above with tests.
 - Reverse: revert. Keys already sent expire at Stripe after about 24 hours.
+
+## Update 2026-11-29: Stripe event inbox (ADR 0031)
+
+No key changes. The inbox does not alter any create or refund call, and the Connects purchase count still comes from `connects_purchase_history`. A count that drops because an owner was deleted (cascade) only affects the next checkout key of an owner that no longer exists. With `STRIPE_EVENT_INBOX=on` a redelivered webhook that was already processed no longer reaches the refund path, so the refund keys of ADR 0008 are sent only for events that are new or were not completed.

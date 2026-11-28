@@ -112,6 +112,14 @@ const optionalFeatures = z.object({
       })
       .default("off"),
   ),
+  STRIPE_EVENT_INBOX: z.preprocess(
+    emptyToUndefined,
+    z
+      .enum(["off", "shadow", "on"], {
+        error: "must be one of off, shadow, on",
+      })
+      .default("off"),
+  ),
   EXTERNAL_CALL_RETRIES: z.preprocess(
     emptyToUndefined,
     z.enum(["on", "off"], { error: "must be one of on, off" }).default("on"),
@@ -278,6 +286,7 @@ export const parseEnv = (source: Source) => {
     refundReconciliationMode: o.REFUND_RECONCILIATION_MODE,
     orphanPaymentDetectionMode: o.ORPHAN_PAYMENT_DETECTION_MODE,
     outboxMode: o.OUTBOX_MODE,
+    stripeEventInboxMode: o.STRIPE_EVENT_INBOX,
     externalCallRetries: o.EXTERNAL_CALL_RETRIES,
     telemetryMode: o.TELEMETRY_MODE,
     otlpEndpoint: o.OTEL_EXPORTER_OTLP_ENDPOINT,
