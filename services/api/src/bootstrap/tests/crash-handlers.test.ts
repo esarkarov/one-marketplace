@@ -61,10 +61,11 @@ describe("crash handlers", () => {
   let on: ReturnType<typeof vi.spyOn>;
   const registered = new Map<string, Handler>();
   let registrations: string[] = [];
+  let registerCrashHandlers: () => void;
 
   const handlerFor = (event: string): Handler => registered.get(event)!;
 
-  beforeEach(() => {
+  beforeEach(async () => {
     vi.resetModules();
     hoisted.waitForPayoutRun.mockReset().mockResolvedValue(undefined);
     hoisted.poolEnd.mockReset().mockResolvedValue(undefined);
@@ -83,6 +84,7 @@ describe("crash handlers", () => {
       registered.set(event, handler);
       return process;
     }) as never);
+    ({ registerCrashHandlers } = await import("@/bootstrap/crash-handlers.js"));
   });
 
   afterEach(() => {
@@ -91,8 +93,6 @@ describe("crash handlers", () => {
   });
 
   it("registers each handler once even when called repeatedly", async () => {
-    const { registerCrashHandlers } =
-      await import("@/bootstrap/crash-handlers.js");
     registerCrashHandlers();
     registerCrashHandlers();
 
@@ -103,13 +103,10 @@ describe("crash handlers", () => {
   });
 
   it("does not register anything on import", async () => {
-    await import("@/bootstrap/crash-handlers.js");
     expect(registrations).toEqual([]);
   });
 
   it("logs an unhandled rejection, shuts down once and exits non-zero", async () => {
-    const { registerCrashHandlers } =
-      await import("@/bootstrap/crash-handlers.js");
     registerCrashHandlers();
 
     handlerFor("unhandledRejection")(new Error("rejected"));
@@ -139,8 +136,6 @@ describe("crash handlers", () => {
         finishRun = resolve;
       }),
     );
-    const { registerCrashHandlers } =
-      await import("@/bootstrap/crash-handlers.js");
     registerCrashHandlers();
 
     handlerFor("uncaughtException")(new Error("first"));
@@ -161,8 +156,6 @@ describe("crash handlers", () => {
 
   it("still shuts down and does not loop when the logger itself fails", async () => {
     hoisted.fatal.mockRejectedValue(new Error("logger down"));
-    const { registerCrashHandlers } =
-      await import("@/bootstrap/crash-handlers.js");
     registerCrashHandlers();
 
     handlerFor("uncaughtException")(new Error("crash"));
