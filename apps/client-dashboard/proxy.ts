@@ -11,10 +11,6 @@ const redirectToLandingPage = (request: NextRequest) =>
   );
 
 export default clerkMiddleware(async (auth, request) => {
-  if (request.nextUrl.pathname === "/api/me") {
-    return NextResponse.next();
-  }
-
   const { userId } = await auth();
   if (!userId) {
     return redirectToLandingPage(request);

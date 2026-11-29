@@ -20,7 +20,7 @@ export function NotificationsPopover() {
 
   const notifications = data.slice(0, 3).map(presentNotification);
   const containerRef = useRef<HTMLDivElement>(null);
-  const unreadCount = data.filter((item) => !item.is_read).length;
+  const unreadCount = data.filter((item) => !item.isRead).length;
 
   useNotificationStream();
 

@@ -63,6 +63,19 @@ Order rationale: admin is the closest match to the contract, so it proves the ap
 
 Lint override: until an app is migrated, `packages/eslint-config/next.mjs` downgrades five rules to warnings for `agency-dashboard` and `freelancer-dashboard` only (`client-dashboard` left the list in 3g): `@typescript-eslint/no-explicit-any`, `react-hooks/set-state-in-effect`, `react/no-unescaped-entities`, `@typescript-eslint/no-non-null-asserted-optional-chain` and `react-hooks/purity`. An app's entry is removed from that list in the app's last sub-batch, and that batch must leave the app at 0 warnings for these five rules. While migrating, any file a batch rewrites or touches must be cleared of these warnings.
 
+## Batch 4 split
+
+Batch 4 (freelancer app) runs in six sub-batches, like batch 3. `freelancer-dashboard` stays in `unmigratedApps` until 4f.
+
+| Sub-batch | Scope                                                                                                                                                                                                                                                                                                                                                       |
+| --------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 4a        | Foundations: `api-client` and `web-core` wiring, vitest, `ApiProvider` with role `freelancer`, session boundary and account gate, `proxy.ts` without the `/api/me` self-fetch, shared API error handling (401 signed out, 503 retryable unavailable that keeps the session, 4xx code, 5xx generic), notification data layer and routes, header unread count |
+| 4b        | Profile, onboarding and settings                                                                                                                                                                                                                                                                                                                            |
+| 4c        | Jobs and proposals                                                                                                                                                                                                                                                                                                                                          |
+| 4d        | Contracts, milestones and payouts                                                                                                                                                                                                                                                                                                                           |
+| 4e        | Messages and agency invitations                                                                                                                                                                                                                                                                                                                             |
+| 4f        | Finish: remaining screens, leave `unmigratedApps`, Tier 2                                                                                                                                                                                                                                                                                                   |
+
 ## Status
 
 - 2026-11-20: batch 0 done.
@@ -79,6 +92,7 @@ Lint override: until an app is migrated, `packages/eslint-config/next.mjs` downg
 - 2026-11-21: batch 3g done (client search, public profiles and dashboard home) and the client app is done: see [Batch 3g result](#batch-3g-result). `client-dashboard` is out of `unmigratedApps`. Tier 2 passed (see the result section). Not verified against a running API or a browser; the full end-to-end order is in [Client dashboard full QA](#client-dashboard-full-qa).
 - 2026-11-21: cleanup and extraction after 3g done: see [Cleanup and extraction](#cleanup-and-extraction-after-3g). The app-agnostic client modules now live in `packages/web-core`.
 - Next: batch 4 (freelancer app). It also unblocks the live checks that wait for a second actor.
+- 2026-11-29: batch 4a (freelancer foundations) in progress; see [Batch 4 split](#batch-4-split). Known until 4e: the messages and contracts pages still use the old `["freelancer-conversations"]` key and their own socket, so on `/messages` two sockets are open and the header badge refreshes only through the shared socket. Every page now uses web-core's `QueryClient` defaults (30 s `staleTime`, retries only for 5xx and network errors).
 
 ## Batch 0 result
 
