@@ -1,24 +1,21 @@
 "use client";
 
 import { useAuth } from "@clerk/nextjs";
-import { unwrap } from "@onemarketplace/api-client";
 import {
-  decideAccountGate,
-  queryKeys,
+  apiErrorView,
   resetWebCore,
   useAccount,
-  useApi,
-  useApiConfig,
+  useAccountGate,
   useMessagingSocket,
   shouldPlayMessageSound,
   useNotificationStream,
 } from "@onemarketplace/web-core";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect } from "react";
+import { CLIENT_GATE } from "@/lib/account-gate";
+import { ApiErrorState } from "./_components/feedback/api-error-state";
 import { messageSound } from "./hooks/message-sound";
-
-const ONBOARDING_PATH = "/profile/edit";
 
 const LANDING_PAGE =
   process.env.NEXT_PUBLIC_LANDING_PAGE ?? "http://localhost:3000";
@@ -42,23 +39,11 @@ export function SessionBoundary({ children }: { children: React.ReactNode }) {
 }
 
 function AccountGate({ children }: { children: React.ReactNode }) {
-  const api = useApi();
-  const { role, scope } = useApiConfig();
   const pathname = usePathname();
   const router = useRouter();
-
-  const query = useQuery({
-    queryKey: queryKeys.auth(role, scope),
-    queryFn: () =>
-      unwrap(api.GET("/api/v1/auth/status", { params: { query: {} } })),
-  });
-
-  const decision = decideAccountGate({
-    status: query.status,
-    auth: query.data,
+  const { decision, retry, retrying } = useAccountGate({
+    ...CLIENT_GATE,
     pathname,
-    expectedRole: "client",
-    onboardingPath: ONBOARDING_PATH,
   });
 
   const redirectTo = decision.action === "redirect" ? decision.to : null;
@@ -68,6 +53,16 @@ function AccountGate({ children }: { children: React.ReactNode }) {
     if (toLanding) window.location.assign(LANDING_PAGE);
     else if (redirectTo) router.replace(redirectTo);
   }, [toLanding, redirectTo, router]);
+
+  if (decision.action === "error") {
+    return (
+      <ApiErrorState
+        view={apiErrorView(decision.outcome)}
+        onRetry={retry}
+        retrying={retrying}
+      />
+    );
+  }
 
   if (decision.action !== "allow") {
     return (

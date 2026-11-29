@@ -1,6 +1,6 @@
 "use client";
 
-import type { ApiErrorView } from "@/lib/api-errors";
+import type { ApiErrorView } from "@onemarketplace/web-core";
 
 export function ApiErrorState({
   view,

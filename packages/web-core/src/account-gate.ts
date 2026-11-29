@@ -1,3 +1,5 @@
+import { classifyApiError, type ApiErrorOutcome } from "./api-errors";
+
 export interface GateAuthStatus {
   role: "client" | "freelancer";
   accountExists: boolean;
@@ -34,4 +36,25 @@ export const decideAccountGate = ({
     return { action: "redirect", to: onboardingPath };
   }
   return { action: "allow" };
+};
+
+export type GateErrorOutcome = Exclude<ApiErrorOutcome, { kind: "signed-out" }>;
+
+export type GateDecisionWithErrors =
+  GateDecision | { action: "error"; outcome: GateErrorOutcome };
+
+export interface GateWithErrorsInput extends GateInput {
+  error: unknown;
+}
+
+export const decideAccountGateWithErrors = ({
+  error,
+  ...input
+}: GateWithErrorsInput): GateDecisionWithErrors => {
+  if (input.status === "error") {
+    const outcome = classifyApiError(error);
+    if (outcome.kind === "signed-out") return { action: "redirect-landing" };
+    return { action: "error", outcome };
+  }
+  return decideAccountGate(input);
 };

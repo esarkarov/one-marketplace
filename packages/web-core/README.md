@@ -14,6 +14,8 @@ Peer dependencies: `react`, `react-dom`, `@tanstack/react-query`, `socket.io-cli
 - `useMessagingSocket({ onConversationUpdate? })`, `createMessagingSocket`.
 - `useConversations({ limit?, offset? })`, `useUnreadMessages()`.
 - `createSoundPlayer(url)`.
+- `useAccountGate({ expectedRole, onboardingPath, pathname })`, `decideAccountGate`, `decideAccountGateWithErrors`.
+- `classifyApiError`, `apiErrorView`, `describeApiError`: API error to a safe view (no raw server message).
 
 ## Usage
 

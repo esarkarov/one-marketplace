@@ -64,10 +64,26 @@ export {
 } from "./money-input";
 export {
   decideAccountGate,
+  decideAccountGateWithErrors,
   type GateAuthStatus,
   type GateDecision,
+  type GateDecisionWithErrors,
+  type GateErrorOutcome,
   type GateInput,
+  type GateWithErrorsInput,
 } from "./account-gate";
+export {
+  useAccountGate,
+  type AccountGateOptions,
+  type AccountGateState,
+} from "./account-gate-hooks";
+export {
+  apiErrorView,
+  classifyApiError,
+  describeApiError,
+  type ApiErrorOutcome,
+  type ApiErrorView,
+} from "./api-errors";
 export {
   MEMBERS_COLLAPSED_COUNT,
   NOT_AVAILABLE,
