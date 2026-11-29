@@ -1,10 +1,15 @@
 import { act, waitFor } from "@testing-library/react";
 import { useQueryClient } from "@tanstack/react-query";
-import { beforeEach, describe, expect, it } from "vitest";
-import { useAccountGate, type AccountGateState } from "./account-gate-hooks";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  useAccountGate,
+  useSessionAccountGate,
+  type AccountGateState,
+  type SessionAccountGateState,
+} from "./account-gate-hooks";
 import { queryKeys } from "./query-keys";
 import { FakeServer, ok } from "./test/fake-server";
-import { captured, mount } from "./test/render";
+import { TOKEN, captured, mount } from "./test/render";
 
 const SESSION_KEY = [...queryKeys.root, "session-probe"];
 const STATUS_PATH = "/api/v1/auth/status";
@@ -102,5 +107,173 @@ describe("useAccountGate", () => {
       expect(getByTestId("action").textContent).toBe("redirect-landing"),
     );
     expect(server.count("GET", STATUS_PATH)).toBe(1);
+  });
+});
+
+const ONBOARDED = {
+  role: "client",
+  accountExists: true,
+  accountId: "11111111-1111-4111-8111-111111111111",
+  isOnboarded: true,
+};
+
+let session: SessionAccountGateState;
+const sessionActions: string[] = [];
+let freshTokens = 0;
+const getFreshToken = vi.fn(async () => {
+  freshTokens += 1;
+  return `fresh-${freshTokens}`;
+});
+
+const SessionProbe = () => {
+  useQueryClient().setQueryDefaults(queryKeys.auth("client"), {
+    retryDelay: 0,
+  });
+  session = useSessionAccountGate({
+    expectedRole: "client",
+    onboardingPath: "/profile/edit",
+    pathname: "/jobs",
+    getFreshToken,
+  });
+  sessionActions.push(session.decision.action);
+  return <p data-testid="action">{session.decision.action}</p>;
+};
+
+const mountSession = (...replies: Array<() => Response>) => {
+  const server = new FakeServer();
+  let index = 0;
+  server.on("GET", STATUS_PATH, async () => {
+    const reply = replies[Math.min(index, replies.length - 1)]!;
+    index += 1;
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    return reply();
+  });
+  const view = mount(<SessionProbe />, { server });
+  captured.queryClient?.setQueryData(SESSION_KEY, "kept");
+  return view;
+};
+
+const statusCalls = (server: FakeServer) =>
+  server.calls.filter((call) => call.path === STATUS_PATH);
+
+const settle = () => new Promise((resolve) => setTimeout(resolve, 50));
+
+const unauthorized = () => respond(401, "UNAUTHORIZED");
+
+describe("useSessionAccountGate", () => {
+  beforeEach(() => {
+    sessionActions.length = 0;
+    freshTokens = 0;
+    getFreshToken.mockClear();
+  });
+
+  it("recovers from one 401 with a fresh token and no visible change", async () => {
+    const { server, getByTestId } = mountSession(unauthorized, () =>
+      ok(ONBOARDED),
+    );
+    await waitFor(() =>
+      expect(getByTestId("action").textContent).toBe("allow"),
+    );
+    await settle();
+
+    const calls = statusCalls(server);
+    expect(calls).toHaveLength(2);
+    expect(calls[0]!.headers.get("authorization")).toBe(`Bearer ${TOKEN}`);
+    expect(calls[1]!.headers.get("authorization")).toBe("Bearer fresh-1");
+    expect(getFreshToken).toHaveBeenCalledTimes(1);
+    expect(new Set(sessionActions)).toEqual(new Set(["wait", "allow"]));
+  });
+
+  it("answers signed-out after two 401s without redirecting", async () => {
+    const { server, getByTestId } = mountSession(unauthorized);
+    await waitFor(() =>
+      expect(statusCalls(server).length).toBeGreaterThanOrEqual(2),
+    );
+    await settle();
+    expect(statusCalls(server)).toHaveLength(2);
+
+    await waitFor(() =>
+      expect(getByTestId("action").textContent).toBe("signed-out"),
+    );
+    expect(session.decision).toEqual({
+      action: "signed-out",
+      requestId: "req-7",
+    });
+    expect(statusCalls(server)).toHaveLength(2);
+    expect(sessionActions).not.toContain("redirect-landing");
+    expect(sessionActions).not.toContain("redirect");
+    expect(sessionData()).toBe("kept");
+  });
+
+  it("try again fetches once more with a fresh token", async () => {
+    const { server, getByTestId } = mountSession(
+      unauthorized,
+      unauthorized,
+      () => ok(ONBOARDED),
+    );
+    await waitFor(() =>
+      expect(getByTestId("action").textContent).toBe("signed-out"),
+    );
+
+    act(() => session.retry());
+    await waitFor(() =>
+      expect(getByTestId("action").textContent).toBe("allow"),
+    );
+    await settle();
+
+    const calls = statusCalls(server);
+    expect(calls).toHaveLength(3);
+    expect(calls[2]!.headers.get("authorization")).toBe("Bearer fresh-2");
+    expect(getFreshToken).toHaveBeenCalledTimes(2);
+    expect(sessionActions).not.toContain("redirect-landing");
+  });
+
+  it("try again that still gets a 401 stays signed out after one request", async () => {
+    const { server, getByTestId } = mountSession(unauthorized);
+    await waitFor(() =>
+      expect(getByTestId("action").textContent).toBe("signed-out"),
+    );
+
+    act(() => session.retry());
+    await waitFor(() => expect(statusCalls(server)).toHaveLength(3));
+    await settle();
+
+    expect(statusCalls(server)).toHaveLength(3);
+    expect(session.decision.action).toBe("signed-out");
+    expect(sessionActions).not.toContain("redirect-landing");
+  });
+
+  it("keeps the 503 unavailable behaviour without a fresh token", async () => {
+    const { server, getByTestId } = mountSession(() =>
+      respond(503, "SERVICE_UNAVAILABLE"),
+    );
+    await waitFor(() =>
+      expect(getByTestId("action").textContent).toBe("error"),
+    );
+
+    expect(session.decision).toEqual({
+      action: "error",
+      outcome: { kind: "unavailable", requestId: "req-7" },
+    });
+    expect(statusCalls(server)).toHaveLength(3);
+    expect(getFreshToken).not.toHaveBeenCalled();
+    expect(sessionActions).not.toContain("redirect-landing");
+    expect(sessionActions).not.toContain("signed-out");
+    expect(sessionData()).toBe("kept");
+  });
+
+  it("keeps the 500 generic behaviour without a fresh token", async () => {
+    const { getByTestId } = mountSession(() => respond(500, "INTERNAL_ERROR"));
+    await waitFor(() =>
+      expect(getByTestId("action").textContent).toBe("error"),
+    );
+
+    expect(session.decision).toEqual({
+      action: "error",
+      outcome: { kind: "server", requestId: "req-7" },
+    });
+    expect(getFreshToken).not.toHaveBeenCalled();
+    expect(sessionActions).not.toContain("redirect-landing");
+    expect(sessionData()).toBe("kept");
   });
 });

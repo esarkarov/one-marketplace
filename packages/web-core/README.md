@@ -15,6 +15,7 @@ Peer dependencies: `react`, `react-dom`, `@tanstack/react-query`, `socket.io-cli
 - `useConversations({ limit?, offset? })`, `useUnreadMessages()`.
 - `createSoundPlayer(url)`.
 - `useAccountGate({ expectedRole, onboardingPath, pathname })`, `decideAccountGate`, `decideAccountGateWithErrors`.
+- `useSessionAccountGate({ expectedRole, onboardingPath, pathname, getFreshToken })`, `decideSessionAccountGate`, `sessionExpiredView`: one retry with a fresh token on a 401, then `{ action: "signed-out", requestId }` instead of a redirect.
 - `classifyApiError`, `apiErrorView`, `describeApiError`: API error to a safe view (no raw server message).
 
 ## Usage

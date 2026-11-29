@@ -80,3 +80,11 @@ export const apiErrorView = (outcome: ApiErrorOutcome): ApiErrorView => {
 
 export const describeApiError = (error: unknown): ApiErrorView =>
   apiErrorView(classifyApiError(error));
+
+export const sessionExpiredView = (requestId: string | null): ApiErrorView => ({
+  title: "Session expired",
+  message: "We could not confirm your session. Try again or sign out.",
+  code: null,
+  reference: requestId,
+  retryable: true,
+});

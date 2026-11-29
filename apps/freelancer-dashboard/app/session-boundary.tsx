@@ -2,18 +2,19 @@
 
 import { useAuth } from "@clerk/nextjs";
 import {
-  apiErrorView,
   resetWebCore,
   shouldPlayMessageSound,
   useAccount,
-  useAccountGate,
   useMessagingSocket,
   useNotificationStream,
+  useSessionAccountGate,
 } from "@onemarketplace/web-core";
 import { useQueryClient } from "@tanstack/react-query";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect } from "react";
+import { gateScreen } from "@/lib/gate-screen";
 import { ApiErrorState } from "./_components/feedback/api-error-state";
+import { SessionExpiredState } from "./_components/feedback/session-expired-state";
 import { messageSound } from "./hooks/message-sound";
 
 const ONBOARDING_PATH = "/profile/edit";
@@ -42,31 +43,41 @@ export function SessionBoundary({ children }: { children: React.ReactNode }) {
 function AccountGate({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
-  const { decision, retry, retrying } = useAccountGate({
+  const { getToken, signOut } = useAuth();
+  const { decision, retry, retrying } = useSessionAccountGate({
     expectedRole: "freelancer",
     onboardingPath: ONBOARDING_PATH,
     pathname,
+    getFreshToken: () => getToken({ skipCache: true }),
   });
 
-  const redirectTo = decision.action === "redirect" ? decision.to : null;
-  const toLanding = decision.action === "redirect-landing";
+  const screen = gateScreen(decision);
+  const redirectTo = screen.kind === "redirect" ? screen.to : null;
+  const toLanding = screen.kind === "landing";
 
   useEffect(() => {
     if (toLanding) window.location.assign(LANDING_PAGE);
     else if (redirectTo) router.replace(redirectTo);
   }, [toLanding, redirectTo, router]);
 
-  if (decision.action === "error") {
+  if (screen.kind === "expired") {
     return (
-      <ApiErrorState
-        view={apiErrorView(decision.outcome)}
+      <SessionExpiredState
+        view={screen.view}
         onRetry={retry}
+        onSignOut={() => signOut({ redirectUrl: LANDING_PAGE })}
         retrying={retrying}
       />
     );
   }
 
-  if (decision.action !== "allow") {
+  if (screen.kind === "error") {
+    return (
+      <ApiErrorState view={screen.view} onRetry={retry} retrying={retrying} />
+    );
+  }
+
+  if (screen.kind !== "children") {
     return (
       <div
         role="status"

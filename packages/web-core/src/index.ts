@@ -65,22 +65,28 @@ export {
 export {
   decideAccountGate,
   decideAccountGateWithErrors,
+  decideSessionAccountGate,
   type GateAuthStatus,
   type GateDecision,
   type GateDecisionWithErrors,
   type GateErrorOutcome,
   type GateInput,
   type GateWithErrorsInput,
+  type SessionGateDecision,
 } from "./account-gate";
 export {
   useAccountGate,
+  useSessionAccountGate,
   type AccountGateOptions,
   type AccountGateState,
+  type SessionAccountGateOptions,
+  type SessionAccountGateState,
 } from "./account-gate-hooks";
 export {
   apiErrorView,
   classifyApiError,
   describeApiError,
+  sessionExpiredView,
   type ApiErrorOutcome,
   type ApiErrorView,
 } from "./api-errors";

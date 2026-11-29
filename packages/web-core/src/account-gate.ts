@@ -1,3 +1,4 @@
+import { isApiError } from "@onemarketplace/api-client";
 import { classifyApiError, type ApiErrorOutcome } from "./api-errors";
 
 export interface GateAuthStatus {
@@ -54,6 +55,26 @@ export const decideAccountGateWithErrors = ({
   if (input.status === "error") {
     const outcome = classifyApiError(error);
     if (outcome.kind === "signed-out") return { action: "redirect-landing" };
+    return { action: "error", outcome };
+  }
+  return decideAccountGate(input);
+};
+
+export type SessionGateDecision =
+  GateDecisionWithErrors | { action: "signed-out"; requestId: string | null };
+
+export const decideSessionAccountGate = ({
+  error,
+  ...input
+}: GateWithErrorsInput): SessionGateDecision => {
+  if (input.status === "error") {
+    const outcome = classifyApiError(error);
+    if (outcome.kind === "signed-out") {
+      return {
+        action: "signed-out",
+        requestId: isApiError(error) ? (error.requestId ?? null) : null,
+      };
+    }
     return { action: "error", outcome };
   }
   return decideAccountGate(input);
