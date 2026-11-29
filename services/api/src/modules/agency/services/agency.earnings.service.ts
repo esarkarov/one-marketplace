@@ -3,6 +3,8 @@ import { toSafeCents } from "@/shared/money/money.js";
 import { ApiError } from "@/shared/errors/api-error.js";
 import { env } from "@/config/env.js";
 import { stripe } from "@/infrastructure/payments/stripe.client.js";
+import { createConnectAccount } from "@/infrastructure/payments/stripe.idempotency.js";
+import { logger } from "@/config/logger.js";
 import type { StripeRequirementsLike } from "@/types/common.types.js";
 import { EARNINGS_HOLD_PERIOD_MS } from "@/modules/payouts/index.js";
 import { STRIPE_PAYOUT_ELIGIBLE_COUNTRIES } from "@/infrastructure/constants/index.js";
@@ -11,7 +13,7 @@ import {
   findHasAgencyEarnings,
   listAgencyEarningsWithPayoutState,
   listMonthlyAgencyEarningTotals,
-  setAgencyStripeConnectAccountId,
+  setAgencyStripeConnectAccountIdIfUnset,
 } from "@/modules/agency/repositories/agency.earnings.repository.js";
 
 const MONTHLY_EARNINGS_SPAN = 7;
@@ -121,6 +123,50 @@ const hasBlockingAgencyRequirements = (requirements: StripeRequirementsLike) =>
       entry.minimum_deadline.status !== "eventually_due",
   );
 
+const retrieveAgencyConnectRequirements = async (
+  connectAccountId: string,
+): Promise<StripeRequirementsLike> => {
+  const existingAccount = await stripe.v2.core.accounts.retrieve(
+    connectAccountId,
+    { include: ["requirements"] },
+  );
+  return existingAccount.requirements;
+};
+
+const storeCreatedAgencyConnectAccount = async (
+  agencyId: string,
+  created: { id: string; requirements?: StripeRequirementsLike },
+): Promise<{ id: string; requirements: StripeRequirementsLike }> => {
+  if (await setAgencyStripeConnectAccountIdIfUnset(db, agencyId, created.id)) {
+    return { id: created.id, requirements: created.requirements };
+  }
+
+  const storedId = (await findAgencyPayoutAccount(db, agencyId))
+    ?.stripeConnectAccountId;
+
+  if (storedId === created.id) {
+    return { id: storedId, requirements: created.requirements };
+  }
+
+  await logger.warn({
+    message: "A created Stripe Connect account lost the store race.",
+    eventName: "connect.account.orphaned",
+    attributes: {
+      "owner.type": "agency",
+      "owner.id": agencyId,
+      "stripe.connect_account_id": created.id,
+      "stripe.stored_connect_account_id": storedId ?? null,
+    },
+  });
+
+  if (!storedId) throw new ApiError(404, "Agency workspace not found.");
+
+  return {
+    id: storedId,
+    requirements: await retrieveAgencyConnectRequirements(storedId),
+  };
+};
+
 export const getAgencyPayoutManagementUrl = async (agencyId: string) => {
   if (!env.stripeSecretKey || !env.agencyDashboard) {
     throw new ApiError(503, "Payouts are not configured.");
@@ -144,7 +190,7 @@ export const getAgencyPayoutManagementUrl = async (agencyId: string) => {
         ? realCountry.toLowerCase()
         : "us";
 
-    const connectAccount = await stripe.v2.core.accounts.create({
+    const connectAccount = await createConnectAccount(["agency", agencyId], {
       contact_email: agency.ownerEmail,
       dashboard: "express",
       identity: { country: connectCountry },
@@ -171,19 +217,15 @@ export const getAgencyPayoutManagementUrl = async (agencyId: string) => {
       include: ["requirements"],
     });
 
-    connectAccountId = connectAccount.id;
-    hasPendingRequirements = hasBlockingAgencyRequirements(
-      connectAccount.requirements,
+    const stored = await storeCreatedAgencyConnectAccount(
+      agencyId,
+      connectAccount,
     );
-
-    await setAgencyStripeConnectAccountId(db, agencyId, connectAccountId);
+    connectAccountId = stored.id;
+    hasPendingRequirements = hasBlockingAgencyRequirements(stored.requirements);
   } else {
-    const existingAccount = await stripe.v2.core.accounts.retrieve(
-      connectAccountId,
-      { include: ["requirements"] },
-    );
     hasPendingRequirements = hasBlockingAgencyRequirements(
-      existingAccount.requirements,
+      await retrieveAgencyConnectRequirements(connectAccountId),
     );
   }
 

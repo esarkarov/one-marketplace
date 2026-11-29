@@ -3,18 +3,22 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const hoisted = vi.hoisted(() => ({
   customersCreate: vi.fn(),
   sessionsCreate: vi.fn(),
+  accountsCreate: vi.fn(),
 }));
 
 vi.mock("./stripe.client.js", () => ({
   stripe: {
     customers: { create: hoisted.customersCreate },
     checkout: { sessions: { create: hoisted.sessionsCreate } },
+    v2: { core: { accounts: { create: hoisted.accountsCreate } } },
   },
 }));
 
 const {
   checkoutIdempotencyKey,
+  connectAccountIdempotencyKey,
   createCheckoutSession,
+  createConnectAccount,
   createStripeCustomer,
   customerIdempotencyKey,
   stripeIdempotencyWindow,
@@ -44,8 +48,16 @@ const session = {
   metadata: { milestoneId: "m1", requirements: "" },
 };
 
+const connectAccount = {
+  contact_email: "a@example.test",
+  dashboard: "express" as const,
+  identity: { country: "us" },
+  include: ["requirements" as const],
+};
+
 beforeEach(() => {
   vi.clearAllMocks();
+  hoisted.accountsCreate.mockResolvedValue({ id: "acct_1" });
   hoisted.customersCreate.mockResolvedValue({ id: "cus_1" });
   hoisted.sessionsCreate.mockResolvedValue({ url: "https://x.test" });
 });
@@ -115,6 +127,52 @@ describe("customerIdempotencyKey", () => {
   });
 });
 
+describe("connectAccountIdempotencyKey", () => {
+  const window = stripeIdempotencyWindow(2_000_000 * WINDOW_MS);
+  const nextWindow = stripeIdempotencyWindow(2_000_001 * WINDOW_MS);
+  const owner = ["freelancer", "5f0b8a52-3a3c-4d0e-9a51-0c3b2f6e7d10"];
+
+  it("is the same for the same owner, window and parameters", () => {
+    expect(connectAccountIdempotencyKey(owner, window, connectAccount)).toBe(
+      connectAccountIdempotencyKey(
+        [...owner],
+        window,
+        structuredClone(connectAccount),
+      ),
+    );
+    expect(connectAccountIdempotencyKey(owner, window, connectAccount)).toMatch(
+      /^connect-account:freelancer:5f0b8a52-3a3c-4d0e-9a51-0c3b2f6e7d10:2000000:[0-9a-f]{32}$/,
+    );
+  });
+
+  it("differs for another owner, owner type, parameter or window", () => {
+    const key = connectAccountIdempotencyKey(owner, window, connectAccount);
+    expect(
+      connectAccountIdempotencyKey(
+        ["freelancer", "6f0b8a52-3a3c-4d0e-9a51-0c3b2f6e7d10"],
+        window,
+        connectAccount,
+      ),
+    ).not.toBe(key);
+    expect(
+      connectAccountIdempotencyKey(
+        ["agency", owner[1]!],
+        window,
+        connectAccount,
+      ),
+    ).not.toBe(key);
+    expect(
+      connectAccountIdempotencyKey(owner, window, {
+        ...connectAccount,
+        identity: { country: "de" },
+      }),
+    ).not.toBe(key);
+    expect(
+      connectAccountIdempotencyKey(owner, nextWindow, connectAccount),
+    ).not.toBe(key);
+  });
+});
+
 describe("checkoutIdempotencyKey", () => {
   const window = stripeIdempotencyWindow(2_000_000 * WINDOW_MS);
   const nextWindow = stripeIdempotencyWindow(2_000_001 * WINDOW_MS);
@@ -179,6 +237,36 @@ describe("create wrappers", () => {
         ([, options]) => (options as { idempotencyKey: string }).idempotencyKey,
       );
       expect(keys[1]).not.toBe(keys[0]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("passes the derived Connect account key for the current window as the request option", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(2_000_000 * WINDOW_MS + 1234);
+    try {
+      await createConnectAccount(["agency", "ag_1"], connectAccount);
+      await createConnectAccount(["agency", "ag_1"], connectAccount);
+      vi.setSystemTime(2_000_001 * WINDOW_MS);
+      await createConnectAccount(["agency", "ag_1"], connectAccount);
+
+      expect(hoisted.accountsCreate).toHaveBeenNthCalledWith(
+        1,
+        connectAccount,
+        {
+          idempotencyKey: connectAccountIdempotencyKey(
+            ["agency", "ag_1"],
+            firstWindow(),
+            connectAccount,
+          ),
+        },
+      );
+      const keys = hoisted.accountsCreate.mock.calls.map(
+        ([, options]) => (options as { idempotencyKey: string }).idempotencyKey,
+      );
+      expect(keys[1]).toBe(keys[0]);
+      expect(keys[2]).not.toBe(keys[0]);
     } finally {
       vi.useRealTimers();
     }

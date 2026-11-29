@@ -38,6 +38,7 @@ export const COUNTED_LOG_EVENTS: ReadonlySet<string> = new Set([
   "cron.leader.lock_failed",
   "cron.leader.lock_lost",
   "conversation.emit.failed",
+  "connect.account.orphaned",
 ]);
 
 export interface ExternalCall {

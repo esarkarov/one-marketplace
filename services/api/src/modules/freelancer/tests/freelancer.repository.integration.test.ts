@@ -804,6 +804,7 @@ describe("earnings reads", () => {
     expect(profileRow?.country).toBe("DE");
 
     expect(await findPayoutAccount(db, bare)).toEqual({
+      accountId: expect.stringMatching(/^[0-9a-f-]{36}$/),
       email: `${bare}@example.test`,
       stripeConnectAccountId: null,
       country: null,

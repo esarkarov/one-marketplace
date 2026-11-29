@@ -102,6 +102,7 @@ export const findPayoutAccount = async (
 ) => {
   const [account] = await executor
     .select({
+      accountId: accounts.id,
       email: accounts.email,
       stripeConnectAccountId: accounts.stripe_connect_account_id,
       country: freelancer_metadata.country,

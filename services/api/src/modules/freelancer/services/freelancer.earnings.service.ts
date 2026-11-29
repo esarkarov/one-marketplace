@@ -1,6 +1,8 @@
 import { db } from "@/database/client.js";
 import { toSafeCents } from "@/shared/money/money.js";
-import { setStripeConnectAccountId } from "@/modules/auth/index.js";
+import { setStripeConnectAccountIdIfUnset } from "@/modules/auth/index.js";
+import { logger } from "@/config/logger.js";
+import { createConnectAccount } from "@/infrastructure/payments/stripe.idempotency.js";
 import {
   findCertificateAccount,
   findHasEarnings,
@@ -177,6 +179,51 @@ const hasBlockingRequirements = (requirements: StripeRequirementsLike) =>
       entry.minimum_deadline.status !== "eventually_due",
   );
 
+const retrieveConnectRequirements = async (
+  connectAccountId: string,
+): Promise<StripeRequirementsLike> => {
+  const existingAccount = await stripe.v2.core.accounts.retrieve(
+    connectAccountId,
+    { include: ["requirements"] },
+  );
+  return existingAccount.requirements;
+};
+
+const storeCreatedConnectAccount = async (
+  userId: string,
+  accountId: string,
+  created: { id: string; requirements?: StripeRequirementsLike },
+): Promise<{ id: string; requirements: StripeRequirementsLike }> => {
+  if (await setStripeConnectAccountIdIfUnset(db, userId, created.id)) {
+    return { id: created.id, requirements: created.requirements };
+  }
+
+  const storedId = (await findPayoutAccount(db, userId))
+    ?.stripeConnectAccountId;
+
+  if (storedId === created.id) {
+    return { id: storedId, requirements: created.requirements };
+  }
+
+  await logger.warn({
+    message: "A created Stripe Connect account lost the store race.",
+    eventName: "connect.account.orphaned",
+    attributes: {
+      "owner.type": "freelancer",
+      "owner.id": accountId,
+      "stripe.connect_account_id": created.id,
+      "stripe.stored_connect_account_id": storedId ?? null,
+    },
+  });
+
+  if (!storedId) throw new ApiError(404, "Freelancer account not found.");
+
+  return {
+    id: storedId,
+    requirements: await retrieveConnectRequirements(storedId),
+  };
+};
+
 export const getFreelancerPayoutManagementUrl = async (userId: string) => {
   if (!env.stripeSecretKey || !env.freelancerDashboard) {
     throw new ApiError(503, "Payouts are not configured.");
@@ -201,51 +248,51 @@ export const getFreelancerPayoutManagementUrl = async (userId: string) => {
         ? realCountry.toLowerCase()
         : "us";
 
-    const connectAccount = await stripe.v2.core.accounts.create({
-      contact_email: account.email,
-      dashboard: "express",
-      identity: { country: connectCountry },
-      configuration: {
-        // Stripe requires merchant.card_payments to be requested alongside
-        // recipient.stripe_balance.stripe_transfers — even though this
-        // platform never routes card payments through the freelancer's own
-        // merchant capability (clients pay via the platform's own Checkout;
-        // funds move to freelancers only via internal transfers).
-        recipient: {
-          capabilities: {
-            stripe_balance: {
-              stripe_transfers: { requested: true },
+    const connectAccount = await createConnectAccount(
+      ["freelancer", account.accountId],
+      {
+        contact_email: account.email,
+        dashboard: "express",
+        identity: { country: connectCountry },
+        configuration: {
+          // Stripe requires merchant.card_payments to be requested alongside
+          // recipient.stripe_balance.stripe_transfers — even though this
+          // platform never routes card payments through the freelancer's own
+          // merchant capability (clients pay via the platform's own Checkout;
+          // funds move to freelancers only via internal transfers).
+          recipient: {
+            capabilities: {
+              stripe_balance: {
+                stripe_transfers: { requested: true },
+              },
+            },
+          },
+          merchant: {
+            capabilities: {
+              card_payments: { requested: true },
             },
           },
         },
-        merchant: {
-          capabilities: {
-            card_payments: { requested: true },
+        defaults: {
+          responsibilities: {
+            fees_collector: "application_express",
+            losses_collector: "application",
           },
         },
+        include: ["requirements"],
       },
-      defaults: {
-        responsibilities: {
-          fees_collector: "application_express",
-          losses_collector: "application",
-        },
-      },
-      include: ["requirements"],
-    });
-
-    connectAccountId = connectAccount.id;
-    hasPendingRequirements = hasBlockingRequirements(
-      connectAccount.requirements,
     );
 
-    await setStripeConnectAccountId(db, userId, connectAccountId);
+    const stored = await storeCreatedConnectAccount(
+      userId,
+      account.accountId,
+      connectAccount,
+    );
+    connectAccountId = stored.id;
+    hasPendingRequirements = hasBlockingRequirements(stored.requirements);
   } else {
-    const existingAccount = await stripe.v2.core.accounts.retrieve(
-      connectAccountId,
-      { include: ["requirements"] },
-    );
     hasPendingRequirements = hasBlockingRequirements(
-      existingAccount.requirements,
+      await retrieveConnectRequirements(connectAccountId),
     );
   }
 

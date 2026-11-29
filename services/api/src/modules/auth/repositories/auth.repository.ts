@@ -1,4 +1,4 @@
-import { and, eq, inArray } from "drizzle-orm";
+import { and, eq, inArray, isNull } from "drizzle-orm";
 import type { DbExecutor } from "@/database/database.types.js";
 import { accounts } from "@/modules/auth/models/auth.model.js";
 
@@ -68,18 +68,25 @@ export const markIdentityVerified = async (
   return account !== undefined;
 };
 
-export const setStripeConnectAccountId = async (
+export const setStripeConnectAccountIdIfUnset = async (
   executor: DbExecutor,
-  accountId: string,
+  authId: string,
   connectAccountId: string,
 ) => {
-  await executor
+  const [account] = await executor
     .update(accounts)
     .set({
       stripe_connect_account_id: connectAccountId,
       updated_at: new Date(),
     })
-    .where(eq(accounts.auth_id, accountId));
+    .where(
+      and(
+        eq(accounts.auth_id, authId),
+        isNull(accounts.stripe_connect_account_id),
+      ),
+    )
+    .returning({ id: accounts.id });
+  return account !== undefined;
 };
 
 export const insertAccountIfAbsent = async (

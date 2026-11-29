@@ -94,8 +94,12 @@ describe("log event counter", () => {
     expect(await dataPoints("app.log.events")).toEqual([]);
   });
 
-  it("allowlists the evaluated, wave one, outbox, Clerk, Stripe inbox, cron leader and conversation emit names", () => {
-    expect(COUNTED_LOG_EVENTS.size).toBe(32);
+  it("allowlists the evaluated, wave one, outbox, Clerk, Stripe inbox, cron leader, conversation emit and Connect account names", () => {
+    expect(COUNTED_LOG_EVENTS.size).toBe(33);
+  });
+
+  it("counts Stripe Connect accounts that lost the store race", () => {
+    expect(COUNTED_LOG_EVENTS.has("connect.account.orphaned")).toBe(true);
   });
 
   it("counts failed conversation update emits", () => {

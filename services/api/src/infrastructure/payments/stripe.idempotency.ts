@@ -62,6 +62,32 @@ export const checkoutIdempotencyKey = (
 ): string =>
   stripeIdempotencyKey(["checkout", ...identity, String(window.index)], params);
 
+export type ConnectAccountCreateParams = NonNullable<
+  Parameters<typeof stripe.v2.core.accounts.create>[0]
+>;
+
+export const connectAccountIdempotencyKey = (
+  owner: readonly string[],
+  window: StripeIdempotencyWindow,
+  params: ConnectAccountCreateParams,
+): string =>
+  stripeIdempotencyKey(
+    ["connect-account", ...owner, String(window.index)],
+    params,
+  );
+
+export const createConnectAccount = (
+  owner: readonly string[],
+  params: ConnectAccountCreateParams,
+) =>
+  stripe.v2.core.accounts.create(params, {
+    idempotencyKey: connectAccountIdempotencyKey(
+      owner,
+      stripeIdempotencyWindow(),
+      params,
+    ),
+  });
+
 export const createStripeCustomer = (
   accountId: string,
   params: Stripe.CustomerCreateParams,

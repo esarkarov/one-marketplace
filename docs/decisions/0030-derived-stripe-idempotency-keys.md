@@ -45,3 +45,34 @@ The roadmap (`docs/research/backend-evolution/04-learning-roadmap.md`, 2.1; `03-
 ## Update 2026-11-29: Stripe event inbox (ADR 0031)
 
 No key changes. The inbox does not alter any create or refund call, and the Connects purchase count still comes from `connects_purchase_history`. A count that drops because an owner was deleted (cascade) only affects the next checkout key of an owner that no longer exists. With `STRIPE_EVENT_INBOX=on` a redelivered webhook that was already processed no longer reaches the refund path, so the refund keys of ADR 0008 are sent only for events that are new or were not completed.
+
+## Update 2026-11-29: Connect account creates (label: needed)
+
+Supersedes "connected account ... creates" in Decision item 6; account link, billing portal and login link creates stay out of scope.
+
+### Race
+
+`getFreelancerPayoutManagementUrl` (`freelancer.earnings.service.ts`) and `getAgencyPayoutManagementUrl` (`agency.earnings.service.ts`) read the owner row, and when `stripe_connect_account_id` was null called `stripe.v2.core.accounts.create` with the SDK's random key, then stored the id with an unconditional `UPDATE ... WHERE owner`. Two concurrent onboarding-link requests for one owner:
+
+1. A and B both read `stripe_connect_account_id = null`.
+2. A creates `acct_A`, B creates `acct_B` (two random keys, two accounts).
+3. A stores `acct_A` and answers with a link for `acct_A`.
+4. B stores `acct_B` over it and answers with a link for `acct_B`.
+5. The user completes onboarding in A's tab; payouts (ADR 0005) use the stored `acct_B`, which was never onboarded.
+
+### Decision
+
+1. `createConnectAccount(owner, params)` in `stripe.idempotency.ts` sends `connect-account:<owner type>:<owner id>:<window index>:<digest>`. The owner is `freelancer` with `accounts.id` or `agency` with `agency_metadata.id` (public ids, never a Clerk id). It uses the same 10-minute window as customers. Stripe documents for v1 that a 5xx result is saved under its key for about 24 hours; this is an API v2 endpoint whose retention and replay rules were not verified here, so the window is the safe choice either way: a saved failure blocks payout onboarding for at most 10 minutes, and a boundary crossing is covered by the conditional store below. Concurrent requests are milliseconds apart and share the window, so Stripe returns one account to both.
+2. The id is stored with a conditional update, `setStripeConnectAccountIdIfUnset` (auth) and `setAgencyStripeConnectAccountIdIfUnset` (agency): `... WHERE <owner> AND stripe_connect_account_id IS NULL RETURNING`. When no row is returned, the service re-reads the stored id and builds the account link or login link for that id (retrieving its requirements), never for the account it just created. This covers a race across a window boundary, a params change between the two requests (another email or country gives another key) and any create slower than the window.
+3. When the created account lost and differs from the stored one, the service logs `connect.account.orphaned` (warn, counted in `COUNTED_LOG_EVENTS`) with `owner.type`, `owner.id` and both Stripe account ids, no email or other personal data. Nothing is deleted: an orphaned account holds no balance and receives no transfer because payouts read only the stored id. Alert on the name; cleanup is manual in the Stripe dashboard.
+4. Order is unchanged: create, then store, then link. No migration, no openapi change, and refund, payout transfer, checkout and customer keys are unchanged.
+
+### Consequences
+
+- Two concurrent requests in one window get one account. Stripe answers the second with 409 while the first runs; `stripe.client.ts` sets no `maxNetworkRetries`, so stripe-node 23 retries it up to 2 times (0.5 s initial backoff). If the first create is still running after both retries, the second request answers 500 `system.request.failed`; nothing wrong is stored and a retry by the user succeeds. Across a boundary both are created, one is stored, and both responses link to the stored account.
+- When the store loses and the owner row is gone, the created account is logged as `connect.account.orphaned` with a null stored id before the 404.
+- A repeat within the window after a crash between create and store returns the same account instead of a second one.
+- Tests: `freelancer.connect-account.integration.test.ts` and `agency.connect-account.integration.test.ts` (two requests blocked on a held row lock with `raceBlocked`, released together: one stored account, both links for it, one `connect.account.orphaned` without personal data; same account from Stripe logs nothing; the losing agency request goes to onboarding for the stored account; same owner in one window sends the same key, another owner another key; a stored account never calls create), `stripe.idempotency.test.ts` (key shape, owner, type, params and window changes, wrapper passes the key), `metrics.test.ts` (name counted, size 33). Stripe is mocked; no network.
+- Mutation checks: an unconditional store fails the freelancer race test; dropping the key fails the wrapper test and both same-key tests.
+- Client path, not changed: `getClientFinanceManagementUrl` (`client.service.ts`) and the Connects and contract checkouts store `stripe_customer_id` with an unconditional `setStripeCustomerId` after a keyed customer create. Within a window the key returns one customer; across a boundary two customers are created and the last write wins. No payout destination is involved (a saved payment method can sit on the lost customer), so this is left as a follow-up.
+- Reverse: revert. No data change.

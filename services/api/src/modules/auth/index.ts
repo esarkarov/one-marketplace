@@ -4,7 +4,7 @@ export {
   markFreelancerOnboardingComplete,
   markPaymentMethodVerified,
   markIdentityVerified,
-  setStripeConnectAccountId,
+  setStripeConnectAccountIdIfUnset,
   findAccountIdByAuthId,
   findAccountPublicIds,
 } from "./repositories/auth.repository.js";

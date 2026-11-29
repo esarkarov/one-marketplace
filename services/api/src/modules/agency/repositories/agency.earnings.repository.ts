@@ -1,4 +1,4 @@
-import { and, desc, eq, gte, sql } from "drizzle-orm";
+import { and, desc, eq, gte, isNull, sql } from "drizzle-orm";
 import type { DbExecutor } from "@/database/database.types.js";
 import { accounts } from "@/modules/auth/models/auth.model.js";
 import { client_metadata } from "@/modules/client/models/client.model.js";
@@ -91,16 +91,23 @@ export const findAgencyPayoutAccount = async (
   return agency;
 };
 
-export const setAgencyStripeConnectAccountId = async (
+export const setAgencyStripeConnectAccountIdIfUnset = async (
   executor: DbExecutor,
   agencyId: string,
   connectAccountId: string,
 ) => {
-  await executor
+  const [agency] = await executor
     .update(agency_metadata)
     .set({
       stripe_connect_account_id: connectAccountId,
       updated_at: new Date(),
     })
-    .where(eq(agency_metadata.id, agencyId));
+    .where(
+      and(
+        eq(agency_metadata.id, agencyId),
+        isNull(agency_metadata.stripe_connect_account_id),
+      ),
+    )
+    .returning({ id: agency_metadata.id });
+  return agency !== undefined;
 };
