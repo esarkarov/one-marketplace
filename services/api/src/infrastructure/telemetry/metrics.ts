@@ -37,6 +37,7 @@ export const COUNTED_LOG_EVENTS: ReadonlySet<string> = new Set([
   "cron.leader.skipped_would_have",
   "cron.leader.lock_failed",
   "cron.leader.lock_lost",
+  "conversation.emit.failed",
 ]);
 
 export interface ExternalCall {

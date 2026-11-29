@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { createServer } from "node:http";
 import {
   afterAll,
   afterEach,
@@ -14,6 +15,12 @@ const mocks = vi.hoisted(() => ({
   sendNotification: vi.fn(),
   emitConversationUpdate: vi.fn(),
   failAfterInsert: false,
+  failParticipantLookup: false,
+  socket: null as null | {
+    emit: typeof import("@/modules/messaging/messaging.socket.js").emitConversationUpdate;
+    initialize: typeof import("@/modules/messaging/messaging.socket.js").initializeMessagingSocket;
+    close: typeof import("@/modules/messaging/messaging.socket.js").closeMessagingSocket;
+  },
 }));
 
 vi.mock("@/config/env.js", async (importOriginal) => {
@@ -62,12 +69,39 @@ vi.mock(
   },
 );
 
-vi.mock("@/modules/messaging/messaging.socket.js", async (importOriginal) => ({
-  ...(await importOriginal<
-    typeof import("@/modules/messaging/messaging.socket.js")
-  >()),
-  emitConversationUpdate: mocks.emitConversationUpdate,
-}));
+vi.mock(
+  "@/modules/messaging/repositories/messaging.participants.repository.js",
+  async (importOriginal) => {
+    const original =
+      await importOriginal<
+        typeof import("@/modules/messaging/repositories/messaging.participants.repository.js")
+      >();
+    return {
+      ...original,
+      listParticipantsOfConversations: async (
+        ...args: Parameters<typeof original.listParticipantsOfConversations>
+      ) => {
+        if (mocks.failParticipantLookup) {
+          throw new Error("injected participant lookup failure");
+        }
+        return original.listParticipantsOfConversations(...args);
+      },
+    };
+  },
+);
+
+vi.mock("@/modules/messaging/messaging.socket.js", async (importOriginal) => {
+  const original =
+    await importOriginal<
+      typeof import("@/modules/messaging/messaging.socket.js")
+    >();
+  mocks.socket = {
+    emit: original.emitConversationUpdate,
+    initialize: original.initializeMessagingSocket,
+    close: original.closeMessagingSocket,
+  };
+  return { ...original, emitConversationUpdate: mocks.emitConversationUpdate };
+});
 
 import { logger } from "@/config/logger.js";
 import { db, pool } from "@/database/client.js";
@@ -589,5 +623,65 @@ describe("invalid outbox payload inside a business transaction", () => {
     expect((await businessState(fixture)).contract).toBe("PENDING");
     expect(await outboxRows(acceptedIds(fixture.contractId))).toEqual([]);
     expect(mocks.sendNotification).not.toHaveBeenCalled();
+  });
+});
+
+describe("conversation emit failure after commit", () => {
+  const emitSites = sites.filter(
+    (site) =>
+      site.name.startsWith("acceptOffer (") ||
+      site.name.startsWith("finishContractAsParty ("),
+  );
+  const emitFailures = (warn: { mock: { calls: unknown[][] } }) =>
+    warn.mock.calls.filter(
+      ([entry]) =>
+        (entry as { eventName?: string }).eventName ===
+        "conversation.emit.failed",
+    );
+
+  beforeEach(() => {
+    mocks.socket!.initialize(createServer());
+    mocks.emitConversationUpdate.mockImplementation(mocks.socket!.emit);
+  });
+
+  afterEach(async () => {
+    vi.restoreAllMocks();
+    mocks.failParticipantLookup = false;
+    await mocks.socket!.close();
+  });
+
+  describe.each(emitSites)("$name", (site) => {
+    it.each(["off", "shadow"] as const)(
+      "mode %s: a failing emit lookup keeps the result, the commit and the direct send",
+      async (mode) => {
+        setOutboxMode(mode);
+        const fixture = await site.seed();
+        const warn = vi.spyOn(logger, "warn");
+        mocks.failParticipantLookup = true;
+
+        const eventIds = await site.run(fixture);
+        touchedEventIds.push(...eventIds);
+
+        expect(mocks.emitConversationUpdate).toHaveBeenCalled();
+        expect(emitFailures(warn)).toHaveLength(1);
+        expect(sentInputs().map((input) => input.eventId)).toEqual(eventIds);
+        expect((await businessState(fixture)).contract).toBe(
+          site.name.startsWith("acceptOffer") ? "ACTIVE" : "COMPLETED",
+        );
+      },
+    );
+
+    it("mode off: with a working lookup the emit logs nothing and the send happens", async () => {
+      setOutboxMode("off");
+      const fixture = await site.seed();
+      const warn = vi.spyOn(logger, "warn");
+
+      const eventIds = await site.run(fixture);
+      touchedEventIds.push(...eventIds);
+
+      expect(mocks.emitConversationUpdate).toHaveBeenCalled();
+      expect(emitFailures(warn)).toEqual([]);
+      expect(sentInputs().map((input) => input.eventId)).toEqual(eventIds);
+    });
   });
 });

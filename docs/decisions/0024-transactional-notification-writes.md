@@ -62,7 +62,7 @@ Alert on the log name `queue.publish.skipped` (and `queue.publish.failed`): sinc
 ## Known limits
 
 - SSE has no replay and no `Last-Event-ID`; clients refetch `GET /notifications` after a reconnect.
-- Realtime emits (`conversation:update`) can still fail after commit and sometimes fail the request; that is a separate parked item.
+- Realtime emits (`conversation:update`) could fail after commit and fail the request; this was parked here and closed on 2026-11-29 by ADR 0033 (`emitConversationUpdate` never throws and logs `conversation.emit.failed`).
 - The refund reconciler's cancel notice had the crash window of ADR 0023 until sub-batch 3; it is closed for new refunds (see the sub-batch 3 note).
 
 ## Implementation: sub-batch 2, contract notices (2026-11-20)

@@ -94,8 +94,12 @@ describe("log event counter", () => {
     expect(await dataPoints("app.log.events")).toEqual([]);
   });
 
-  it("allowlists the evaluated, wave one, outbox, Clerk, Stripe inbox and cron leader names", () => {
-    expect(COUNTED_LOG_EVENTS.size).toBe(31);
+  it("allowlists the evaluated, wave one, outbox, Clerk, Stripe inbox, cron leader and conversation emit names", () => {
+    expect(COUNTED_LOG_EVENTS.size).toBe(32);
+  });
+
+  it("counts failed conversation update emits", () => {
+    expect(COUNTED_LOG_EVENTS.has("conversation.emit.failed")).toBe(true);
   });
 
   it.each([

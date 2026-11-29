@@ -227,31 +227,44 @@ export const emitConversationUpdate = async (
   conversationId: string,
   excludedUserId?: string,
   senderAccountId?: string | null,
-) => {
+): Promise<void> => {
   if (!io) return;
-  const publicSenderId =
-    senderAccountId !== undefined
-      ? senderAccountId
-      : excludedUserId
-        ? requirePublicId(
-            await findAccountIdByAuthId(db, excludedUserId),
-            "socket_conversation_update",
-            conversationId,
-          )
-        : null;
-  const participants = await listParticipantsOfConversations(db, [
-    conversationId,
-  ]);
-  participants.forEach(({ accountId, agencyId, participantType }) => {
-    const isAgency = participantType === "AGENCY";
-    const roomId = isAgency ? agencyId : accountId;
-    if (!roomId) return;
-    const scope: ConversationScope = isAgency ? "agency" : "default";
-    const room = scopeRoom(roomId, scope);
-    io?.in(room).socketsJoin(`conversation:${conversationId}`);
-    io?.to(room).emit(
-      "conversation:update",
-      toConversationUpdatePayload(conversationId, publicSenderId),
-    );
-  });
+  try {
+    const publicSenderId =
+      senderAccountId !== undefined
+        ? senderAccountId
+        : excludedUserId
+          ? requirePublicId(
+              await findAccountIdByAuthId(db, excludedUserId),
+              "socket_conversation_update",
+              conversationId,
+            )
+          : null;
+    const participants = await listParticipantsOfConversations(db, [
+      conversationId,
+    ]);
+    participants.forEach(({ accountId, agencyId, participantType }) => {
+      const isAgency = participantType === "AGENCY";
+      const roomId = isAgency ? agencyId : accountId;
+      if (!roomId) return;
+      const scope: ConversationScope = isAgency ? "agency" : "default";
+      const room = scopeRoom(roomId, scope);
+      io?.in(room).socketsJoin(`conversation:${conversationId}`);
+      io?.to(room).emit(
+        "conversation:update",
+        toConversationUpdatePayload(conversationId, publicSenderId),
+      );
+    });
+  } catch (error) {
+    try {
+      await logger.warn({
+        message: "Conversation update could not be emitted",
+        eventName: "conversation.emit.failed",
+        attributes: {
+          "conversation.id": conversationId,
+          ...errorLogAttributes(error),
+        },
+      });
+    } catch {}
+  }
 };
