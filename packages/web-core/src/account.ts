@@ -1,6 +1,7 @@
 import { unwrap } from "@onemarketplace/api-client";
 import type { Role, Scope } from "@onemarketplace/api-client";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { fetchAccountStatus } from "./account-status";
 import { useApi, useApiConfig } from "./provider";
 import { queryKeys } from "./query-keys";
 
@@ -31,12 +32,14 @@ export interface Account {
 
 export const useAccount = (): Account => {
   const api = useApi();
-  const { role, scope } = useApiConfig();
+  const config = useApiConfig();
+  const { role, scope } = config;
+  const queryClient = useQueryClient();
 
   const auth = useQuery({
     queryKey: queryKeys.auth(role, scope),
-    queryFn: () =>
-      unwrap(api.GET("/api/v1/auth/status", { params: { query: {} } })),
+    queryFn: (context) =>
+      fetchAccountStatus({ api, config, queryClient, context }),
     staleTime: ACCOUNT_STALE_TIME_MS,
   });
 

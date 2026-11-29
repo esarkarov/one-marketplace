@@ -1,10 +1,5 @@
-import {
-  createApiClient,
-  isApiError,
-  unwrap,
-  type ApiClient,
-} from "@onemarketplace/api-client";
-import { useQuery } from "@tanstack/react-query";
+import { unwrap } from "@onemarketplace/api-client";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useLayoutEffect, useRef } from "react";
 import {
   decideAccountGateWithErrors,
@@ -13,6 +8,12 @@ import {
   type GateDecisionWithErrors,
   type SessionGateDecision,
 } from "./account-gate";
+import {
+  fetchAccountStatus,
+  registerFreshTokenGetter,
+  requestFreshAccountStatus,
+  type FreshTokenGetter,
+} from "./account-status";
 import { useApi, useApiConfig } from "./provider";
 import { queryKeys } from "./query-keys";
 
@@ -57,7 +58,7 @@ export const useAccountGate = ({
 };
 
 export interface SessionAccountGateOptions extends AccountGateOptions {
-  getFreshToken: () => Promise<string | null>;
+  getFreshToken: FreshTokenGetter;
 }
 
 export interface SessionAccountGateState {
@@ -66,14 +67,6 @@ export interface SessionAccountGateState {
   retrying: boolean;
 }
 
-const FRESH_TOKEN_RETRIES = 1;
-
-const fetchAuthStatus = (client: ApiClient, signal: AbortSignal) =>
-  unwrap(client.GET("/api/v1/auth/status", { params: { query: {} }, signal }));
-
-const isUnauthorized = (error: unknown): boolean =>
-  isApiError(error) && error.status === 401;
-
 export const useSessionAccountGate = ({
   getFreshToken,
   expectedRole,
@@ -81,45 +74,23 @@ export const useSessionAccountGate = ({
   pathname,
 }: SessionAccountGateOptions): SessionAccountGateState => {
   const api = useApi();
-  const { role, scope, baseUrl } = useApiConfig();
-  const latestGetFreshToken = useRef(getFreshToken);
-  const freshOnNextFetch = useRef(false);
+  const config = useApiConfig();
+  const queryClient = useQueryClient();
+  const getter = useRef(getFreshToken);
 
   useLayoutEffect(() => {
-    latestGetFreshToken.current = getFreshToken;
+    getter.current = getFreshToken;
   });
 
+  useLayoutEffect(
+    () => registerFreshTokenGetter(queryClient, getter),
+    [queryClient],
+  );
+
   const query = useQuery({
-    queryKey: queryKeys.auth(role, scope),
-    queryFn: async ({ signal }) => {
-      const freshClient = async (): Promise<ApiClient> => {
-        const token = await latestGetFreshToken.current();
-        return createApiClient({
-          baseUrl,
-          getToken: async () => token,
-          getRole: () => role,
-          getScope: () => scope,
-        });
-      };
-
-      const attempt = async (
-        client: ApiClient,
-        freshRetriesLeft: number,
-      ): ReturnType<typeof fetchAuthStatus> => {
-        try {
-          return await fetchAuthStatus(client, signal);
-        } catch (error) {
-          if (!isUnauthorized(error) || freshRetriesLeft <= 0) throw error;
-          return attempt(await freshClient(), freshRetriesLeft - 1);
-        }
-      };
-
-      if (freshOnNextFetch.current) {
-        freshOnNextFetch.current = false;
-        return attempt(await freshClient(), 0);
-      }
-      return attempt(api, FRESH_TOKEN_RETRIES);
-    },
+    queryKey: queryKeys.auth(config.role, config.scope),
+    queryFn: (context) =>
+      fetchAccountStatus({ api, config, queryClient, context }),
   });
 
   const decision = decideSessionAccountGate({
@@ -134,7 +105,9 @@ export const useSessionAccountGate = ({
   return {
     decision,
     retry: () => {
-      if (decision.action === "signed-out") freshOnNextFetch.current = true;
+      if (decision.action === "signed-out" && !query.isFetching) {
+        requestFreshAccountStatus(queryClient);
+      }
       void query.refetch();
     },
     retrying: query.isFetching,
