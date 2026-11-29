@@ -3,58 +3,69 @@
 import { Icon } from "@iconify/react";
 import Link from "next/link";
 import { useForm, useWatch } from "react-hook-form";
-import React, { SubmitEvent, useEffect, useRef, useState } from "react";
+import React, { SubmitEvent, useEffect, useState } from "react";
 import { toast } from "sonner";
 import { DashboardHeader } from "../_components/dashboard/dashboard-header";
-import { getToken, useUser } from "@clerk/nextjs";
+import { useUser } from "@clerk/nextjs";
 import Image from "next/image";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useRouter } from "next/navigation";
+import { useQueryClient } from "@tanstack/react-query";
+import { formatCents } from "@onemarketplace/api-client";
+import {
+  describeApiError,
+  formatMonthYear,
+  talentLocation,
+  useApiConfig,
+} from "@onemarketplace/web-core";
 import { ProfileSkeleton } from "./profile-skelton";
 import { countries } from "@/utils/countries";
 import { UserResource } from "@clerk/nextjs/types";
+import { ApiErrorState } from "../_components/feedback/api-error-state";
+import {
+  useFreelancerProfile,
+  useRecheckSessionOnSignedOut,
+  useSaveFreelancerProfile,
+} from "../hooks/use-freelancer-profile";
+import {
+  addSkill as appendSkill,
+  hasFieldErrors,
+  isHttpUrl,
+  ONBOARDING_PATH,
+  PROFILE_LIMITS,
+  PROFILE_PATH,
+  PORTFOLIOS_MIN_MESSAGE,
+  profileScreen,
+  profileStrength,
+  profileToValues,
+  saveErrorFeedback,
+  SKILLS_MESSAGE,
+  toProfileBody,
+  validatePortfolioDraft,
+  validateProfileValues,
+  validateSkill,
+  type FreelancerProfile,
+  type LanguageValue,
+  type PortfolioValue,
+  type ProfileField,
+  type ProfileFieldErrors,
+  type ProfileScalarValues,
+} from "@/lib/freelancer-profile";
+import {
+  COVER_ACCEPT,
+  newCoverBytes,
+  validateCoverFile,
+} from "@/lib/portfolio-images";
+import { recheckSession } from "@/lib/profile-cache";
 
-type PreviewPortfolio = {
-  id: number;
-  title: string;
-  category: string;
-  description: string;
-  liveLink?: string;
-  color: string;
-  icon: string;
-};
+const KNOWN_COUNTRIES: ReadonlySet<string> = new Set(
+  countries.map((country) => country.code),
+);
 
-type FreelancerPortfolioValue = {
-  client_id: string;
-  title: string;
-  category: string;
-  description: string;
-  live_url: string | null;
-  cover_image: {
-    imageId: string;
-    url: string;
-  };
-};
+const countryName = (code: string) =>
+  countries.find((country) => country.code === code)?.name;
 
-type Language = {
-  language: string;
-  proficiency: "Conversational" | "Fluent" | "Native";
-};
-
-type FreelancerProfileFormValues = {
-  firstName: string;
-  lastName: string;
-  country: string;
-  city: string;
-  professional_title: string;
-  professional_description: string;
-  hourly_rate: number;
-  availability_status: string;
-  weekly_availability: string;
-  experience_level: string;
-  languages: Language[];
-  skills: string[];
-  portfolios: FreelancerPortfolioValue[];
-};
+const linkOrNull = (value: string | null | undefined): string | null =>
+  value && isHttpUrl(value) ? value : null;
 
 const languageOptions = [
   "Arabic",
@@ -77,10 +88,6 @@ const languageOptions = [
   "Turkish",
   "Ukrainian",
   "Vietnamese",
-];
-
-const initialLanguages: Language[] = [
-  { language: "English", proficiency: "Fluent" },
 ];
 
 const inputClass =
@@ -125,16 +132,14 @@ function ProfilePreview({
   profileMetaData,
 }: {
   user: UserResource | undefined | null;
-  profileMetaData: any;
+  profileMetaData: FreelancerProfile;
 }) {
-  const jobsList = profileMetaData?.workHistory ?? [];
+  const jobsList = profileMetaData.workHistory;
 
   const completedCount = jobsList.filter(
-    (job: any) => job.status === "COMPLETED",
+    (job) => job.status === "COMPLETED",
   ).length;
-  const ongoingCount = jobsList.filter(
-    (job: any) => job.status === "ACTIVE",
-  ).length;
+  const ongoingCount = jobsList.filter((job) => job.status === "ACTIVE").length;
 
   return (
     <div className="min-h-svh bg-[#f4f6f2] font-(family-name:--font-dm-sans) text-[#242724]">
@@ -185,21 +190,17 @@ function ProfilePreview({
                 )}
               </h1>
               <p className="mt-2 text-sm leading-6 text-[#656b63]">
-                {profileMetaData?.professional_title}
+                {profileMetaData.professionalTitle}
               </p>
               <p className="mt-3 inline-flex items-center gap-1.5 text-xs text-[#777c74]">
                 <Icon icon="solar:map-point-linear" width="16" />
-                {profileMetaData?.city},{" "}
-                {countries.find(
-                  (country) => country.code === user?.unsafeMetadata?.country,
-                )?.name ?? ""}
+                {talentLocation(profileMetaData, countryName)}
               </p>
 
               <div className="mt-6 grid grid-cols-3 border-y border-black/7 py-4">
                 <div>
                   <strong className="block">
-                    {profileMetaData?.stats?.jobSuccessScore &&
-                    Number(profileMetaData.stats.jobSuccessScore) > 0
+                    {profileMetaData.stats.jobSuccessScore > 0
                       ? `${profileMetaData.stats.jobSuccessScore}%`
                       : "0"}
                   </strong>
@@ -209,9 +210,9 @@ function ProfilePreview({
                 </div>
                 <div className="border-x border-black/7">
                   <strong className="block">
-                    {profileMetaData?.stats?.rating &&
-                    Number(profileMetaData.stats.rating) > 0
-                      ? Number(profileMetaData.stats.rating).toFixed(1)
+                    {profileMetaData.stats.rating !== null &&
+                    profileMetaData.stats.rating > 0
+                      ? profileMetaData.stats.rating.toFixed(1)
                       : "0"}
                   </strong>
                   <span className="mt-1 block text-[10px] text-[#858a82]">
@@ -219,12 +220,7 @@ function ProfilePreview({
                   </span>
                 </div>
                 <div>
-                  <strong className="block">
-                    {profileMetaData?.workHistory
-                      ? profileMetaData.workHistory.length
-                      : (profileMetaData?.stats?.completedJobs ?? 0) +
-                        (profileMetaData?.stats?.ongoingJobs ?? 0)}
-                  </strong>
+                  <strong className="block">{jobsList.length}</strong>
                   <span className="mt-1 block text-[10px] text-[#858a82]">
                     Projects
                   </span>
@@ -237,12 +233,12 @@ function ProfilePreview({
                 </p>
                 <p className="mt-2 flex items-center gap-2 text-sm font-medium">
                   <span className="h-2 w-2 rounded-full bg-[#59a05d]" />
-                  {profileMetaData?.weekly_availability}
+                  {profileMetaData.weeklyAvailability}
                 </p>
                 <p className="mt-4 text-xs font-semibold tracking-wide text-[#7b8078] uppercase">
                   Languages
                 </p>
-                {profileMetaData.languages.map((language: any) => (
+                {profileMetaData.languages.map((language) => (
                   <p
                     key={language.language}
                     className="mt-2 text-sm text-[#656b63]"
@@ -268,7 +264,7 @@ function ProfilePreview({
                   Email verified
                 </p>
 
-                {profileMetaData?.identityVerified && (
+                {profileMetaData.identityVerified && (
                   <p className="flex items-center gap-2">
                     <Icon
                       icon="solar:check-circle-bold"
@@ -287,16 +283,16 @@ function ProfilePreview({
               <div className="flex flex-col justify-between gap-5 sm:flex-row sm:items-start">
                 <div>
                   <p className="text-xs font-semibold tracking-[0.14em] text-[#5c8159] uppercase">
-                    {profileMetaData?.availability_status} for selected projects
+                    {profileMetaData.availabilityStatus} for selected projects
                   </p>
                   <h2 className="mt-3 max-w-2xl text-3xl leading-tight font-semibold tracking-[-0.04em]">
-                    {profileMetaData?.professional_title}
+                    {profileMetaData.professionalTitle}
                   </h2>
                 </div>
                 <div className="shrink-0 text-left sm:text-right">
                   <p className="text-xs text-[#7c8179]">Hourly rate</p>
                   <p className="mt-1 text-xl font-semibold">
-                    ${parseInt(profileMetaData?.hourly_rate)}
+                    {formatCents(profileMetaData.hourlyRateCents)}
                     <span className="text-sm font-medium text-[#7c8179]">
                       /hr
                     </span>
@@ -304,10 +300,10 @@ function ProfilePreview({
                 </div>
               </div>
               <div className="mt-6 space-y-4 text-sm leading-7 text-[#626860]">
-                <p>{profileMetaData?.professional_description}</p>
+                <p>{profileMetaData.professionalDescription}</p>
               </div>
               <div className="mt-6 flex flex-wrap gap-2">
-                {profileMetaData?.skills.map((skill: string) => (
+                {profileMetaData.skills.map((skill) => (
                   <span
                     key={skill}
                     className="rounded-xl bg-[#edf2eb] px-3 py-2 text-xs font-medium text-[#4f584d]"
@@ -329,56 +325,59 @@ function ProfilePreview({
                   </h2>
                 </div>
                 <span className="text-xs text-[#838880]">
-                  {profileMetaData?.portfolios?.length} projects
+                  {profileMetaData.portfolios.length} projects
                 </span>
               </div>
               <div className="mt-6 grid gap-4 md:grid-cols-2">
-                {profileMetaData?.portfolios?.map((project: any) => (
-                  <article
-                    key={project.id}
-                    className="group flex min-w-0 flex-col overflow-hidden rounded-xl border border-black/9 bg-white transition duration-200 hover:-translate-y-0.5 hover:border-black/14 hover:shadow hover:shadow-black/2"
-                  >
-                    <div
-                      className="relative aspect-video overflow-hidden bg-[#e4ead8] bg-cover bg-center"
-                      style={{
-                        backgroundImage: `url(${project.cover_image.url})`,
-                      }}
+                {profileMetaData.portfolios.map((project) => {
+                  const liveUrl = linkOrNull(project.liveUrl);
+                  return (
+                    <article
+                      key={project.id}
+                      className="group flex min-w-0 flex-col overflow-hidden rounded-xl border border-black/9 bg-white transition duration-200 hover:-translate-y-0.5 hover:border-black/14 hover:shadow hover:shadow-black/2"
                     >
-                      <div className="absolute inset-0 bg-linear-to-t from-black/28 via-transparent to-transparent opacity-70" />
-                    </div>
-                    <div className="flex flex-1 flex-col p-5">
-                      <p className="text-[10px] font-semibold tracking-[0.12em] text-[#62805f] uppercase">
-                        {project.category}
-                      </p>
-                      <h3 className="mt-2 line-clamp-2 text-base font-semibold tracking-[-0.015em] text-[#292d28]">
-                        {project.title}
-                      </h3>
-                      <p className="mt-2 line-clamp-3 text-xs leading-5 text-[#777c74]">
-                        {project.description}
-                      </p>
-                      <div className="mt-5 border-t border-black/7 pt-4">
-                        {project.live_url ? (
-                          <a
-                            href={project.live_url}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#52784f] transition hover:text-[#365f34]"
-                          >
-                            View live project
-                            <Icon
-                              icon="solar:arrow-right-up-linear"
-                              width="15"
-                            />
-                          </a>
-                        ) : (
-                          <span className="text-xs text-[#969b94]">
-                            Portfolio case study
-                          </span>
-                        )}
+                      <div
+                        className="relative aspect-video overflow-hidden bg-[#e4ead8] bg-cover bg-center"
+                        style={{
+                          backgroundImage: `url(${JSON.stringify(project.coverImage.url)})`,
+                        }}
+                      >
+                        <div className="absolute inset-0 bg-linear-to-t from-black/28 via-transparent to-transparent opacity-70" />
                       </div>
-                    </div>
-                  </article>
-                ))}
+                      <div className="flex flex-1 flex-col p-5">
+                        <p className="text-[10px] font-semibold tracking-[0.12em] text-[#62805f] uppercase">
+                          {project.category}
+                        </p>
+                        <h3 className="mt-2 line-clamp-2 text-base font-semibold tracking-[-0.015em] text-[#292d28]">
+                          {project.title}
+                        </h3>
+                        <p className="mt-2 line-clamp-3 text-xs leading-5 text-[#777c74]">
+                          {project.description}
+                        </p>
+                        <div className="mt-5 border-t border-black/7 pt-4">
+                          {liveUrl ? (
+                            <a
+                              href={liveUrl}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#52784f] transition hover:text-[#365f34]"
+                            >
+                              View live project
+                              <Icon
+                                icon="solar:arrow-right-up-linear"
+                                width="15"
+                              />
+                            </a>
+                          ) : (
+                            <span className="text-xs text-[#969b94]">
+                              Portfolio case study
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    </article>
+                  );
+                })}
               </div>
             </section>
 
@@ -402,18 +401,13 @@ function ProfilePreview({
                     No completed work yet.
                   </p>
                 )}
-                {jobsList.map((job: any, index: number) => {
+                {jobsList.map((job, index) => {
                   const isOngoing = job.status === "ACTIVE";
                   const isCompleted = job.status === "COMPLETED";
-                  const formattedDate = job.completed
-                    ? typeof job.completed === "string" &&
-                      !job.completed.includes(" ")
-                      ? new Date(job.completed).toLocaleDateString("en-US", {
-                          month: "long",
-                          year: "numeric",
-                        })
-                      : String(job.completed)
-                    : "Recently";
+                  const formattedDate = formatMonthYear(
+                    job.completed,
+                    "Recently",
+                  );
 
                   return (
                     <article
@@ -441,16 +435,17 @@ function ProfilePreview({
                           {isCompleted &&
                             job.clientHasReviewed &&
                             job.freelancerHasReviewed &&
-                            job.rating && (
+                            job.rating !== null &&
+                            job.rating > 0 && (
                               <span className="text-sm font-semibold text-[#d1a238]">
                                 ★{" "}
                                 <span className="text-[#30342f]">
-                                  {Number(job.rating).toFixed(1)}
+                                  {job.rating.toFixed(1)}
                                 </span>
                               </span>
                             )}
                           <span className="text-sm font-semibold">
-                            ${job.amount ? job.amount.toLocaleString() : "0"}
+                            {formatCents(job.amountCents)}
                           </span>
                         </div>
                       </div>
@@ -477,7 +472,7 @@ function ProfilePreview({
                             />
                             <span>
                               Please leave a review for the client to preview
-                              the client's review.
+                              the client&apos;s review.
                             </span>
                           </div>
                           <Link
@@ -537,148 +532,138 @@ export function ProfileEditor({
   initialEditing?: boolean;
 }) {
   const { user, isLoaded } = useUser();
-  const isEditing = initialEditing;
+  const router = useRouter();
+  const profileQuery = useFreelancerProfile(Boolean(user));
+  useRecheckSessionOnSignedOut(profileQuery.error);
+  const screen = profileScreen({
+    editing: initialEditing,
+    userLoaded: isLoaded && Boolean(user),
+    status: profileQuery.status,
+    profile: profileQuery.data,
+  });
+
+  useEffect(() => {
+    if (screen === "onboarding-redirect") router.replace(ONBOARDING_PATH);
+  }, [screen, router]);
+
+  if (screen === "error") {
+    return (
+      <ApiErrorState
+        view={describeApiError(profileQuery.error)}
+        onRetry={() => void profileQuery.refetch()}
+        retrying={profileQuery.isFetching}
+      />
+    );
+  }
+
+  if (screen === "preview" && profileQuery.data) {
+    return <ProfilePreview user={user} profileMetaData={profileQuery.data} />;
+  }
+
+  if (screen !== "form" || !user) {
+    return <ProfileSkeleton editing={initialEditing} />;
+  }
+
+  return <ProfileForm user={user} profile={profileQuery.data ?? null} />;
+}
+
+const clerkCountry = (user: UserResource): string => {
+  const value = user.unsafeMetadata?.country;
+  return typeof value === "string" && KNOWN_COUNTRIES.has(value) ? value : "";
+};
+
+function ProfileForm({
+  user,
+  profile,
+}: {
+  user: UserResource;
+  profile: FreelancerProfile | null;
+}) {
+  const router = useRouter();
+  const queryClient = useQueryClient();
+  const { role, scope } = useApiConfig();
+  const saveProfile = useSaveFreelancerProfile();
+  const [initialValues] = useState(() =>
+    profileToValues(profile, {
+      firstName: user.firstName ?? "",
+      lastName: user.lastName ?? "",
+      fallbackCountry: clerkCountry(user),
+    }),
+  );
   const {
     register,
     handleSubmit,
-    clearErrors,
-    reset,
-    trigger,
     control,
-    setError,
-    formState: { errors, isDirty, isValid },
-  } = useForm<FreelancerProfileFormValues>({
+    formState: { isDirty },
+  } = useForm<ProfileScalarValues>({
     mode: "onChange",
     defaultValues: {
-      firstName: "",
-      lastName: "",
-      country: "",
-      city: "",
-      professional_title: "",
-      professional_description: "",
-      hourly_rate: 20,
-      availability_status: "AVAILABLE",
-      weekly_availability: "20–30 hours / week",
-      experience_level: "Entry",
+      firstName: initialValues.firstName,
+      lastName: initialValues.lastName,
+      country: initialValues.country,
+      city: initialValues.city,
+      professionalTitle: initialValues.professionalTitle,
+      professionalDescription: initialValues.professionalDescription,
+      hourlyRate: initialValues.hourlyRate,
+      availabilityStatus: initialValues.availabilityStatus,
+      weeklyAvailability: initialValues.weeklyAvailability,
+      experienceLevel: initialValues.experienceLevel,
     },
   });
   const [activeSection, setActiveSection] = useState("profile-details");
-  const [skills, setSkills] = useState<string[]>([]);
+  const [skills, setSkills] = useState<string[]>(initialValues.skills);
   const [skillInput, setSkillInput] = useState("");
-  const [portfolio, setPortfolio] = useState<FreelancerPortfolioValue[]>([]);
-  const [languages, setLanguages] = useState<Language[]>(initialLanguages);
+  const [portfolio, setPortfolio] = useState<PortfolioValue[]>(
+    initialValues.portfolios,
+  );
+  const [languages, setLanguages] = useState<LanguageValue[]>(
+    initialValues.languages,
+  );
   const [showPortfolioForm, setShowPortfolioForm] = useState(false);
   const [coverImagePreview, setCoverImagePreview] = useState("");
   const [avatarPreviewUrl, setAvatarPreviewUrl] = useState("");
-  const [saved, setSaved] = useState(false);
-  const [savedDynamicValues, setSavedDynamicValues] = useState(() =>
-    JSON.stringify({ skills: [], languages: initialLanguages, portfolio: [] }),
-  );
-  const queryClient = useQueryClient();
-  const hasInitializedProfile = useRef(false);
-
-  const { data: profileMetaData, isLoading: profileMetaDataLoading } = useQuery(
-    {
-      queryKey: ["profile-metadata"],
-      enabled: Boolean(user),
-      queryFn: async () => {
-        const token = await getToken();
-
-        const response = await fetch(
-          `${process.env.NEXT_PUBLIC_SERVER_URI}/freelancer/profile?role=freelancer`,
-          {
-            headers: {
-              Authorization: `Bearer ${token}`,
-            },
-            cache: "no-store",
-          },
-        );
-
-        const result = await response.json();
-
-        if (!response.ok) {
-          throw new Error(
-            result.message || "The client profile could not be loaded.",
-          );
-        }
-
-        return result.data;
-      },
-    },
+  const [fieldErrors, setFieldErrors] = useState<ProfileFieldErrors>({});
+  const [saveError, setSaveError] = useState<{
+    message: string;
+    reference: string | null;
+  } | null>(null);
+  const [submitting, setSubmitting] = useState(false);
+  const [savedDynamicValues] = useState(() =>
+    JSON.stringify({
+      skills: initialValues.skills,
+      languages: initialValues.languages,
+      portfolio: initialValues.portfolios,
+    }),
   );
 
-  useEffect(() => {
-    if (
-      !isLoaded ||
-      profileMetaDataLoading ||
-      !user ||
-      hasInitializedProfile.current
-    ) {
-      return;
-    }
+  const isIdentityVerified = Boolean(profile?.identityVerified);
 
-    const nextSkills = profileMetaData?.skills ?? [];
-    const nextLanguages =
-      profileMetaData?.languages?.length > 0
-        ? profileMetaData.languages
-        : initialLanguages;
-    const nextPortfolio = (profileMetaData?.portfolios ?? []).map(
-      (project: FreelancerPortfolioValue) => ({
-        ...project,
-        client_id: project.client_id,
-      }),
-    );
-
-    reset({
-      firstName: user.firstName ?? "",
-      lastName: user.lastName ?? "",
-      country:
-        countries.find(
-          (country) => country.code === user?.unsafeMetadata?.country,
-        )?.code ?? "",
-      city: profileMetaData?.city ?? "",
-      professional_title: profileMetaData?.professional_title ?? "",
-      professional_description: profileMetaData?.professional_description ?? "",
-      hourly_rate: Number(profileMetaData?.hourly_rate ?? 20),
-      availability_status: profileMetaData?.availability_status ?? "AVAILABLE",
-      weekly_availability:
-        profileMetaData?.weekly_availability ?? "20–30 hours / week",
-      experience_level: profileMetaData?.experience_level ?? "Entry",
-      skills: nextSkills,
-      languages: nextLanguages,
-      portfolios: nextPortfolio,
+  const clearFieldError = (field: ProfileField) =>
+    setFieldErrors((current) => {
+      if (!current[field]) return current;
+      const next = { ...current };
+      delete next[field];
+      return next;
     });
 
-    setSkills(nextSkills);
-    setLanguages(nextLanguages);
-    setPortfolio(nextPortfolio);
-    setSavedDynamicValues(
-      JSON.stringify({
-        skills: nextSkills,
-        languages: nextLanguages,
-        portfolio: nextPortfolio,
-      }),
-    );
-    hasInitializedProfile.current = true;
+  const clearOnChange = (field: keyof ProfileScalarValues) => ({
+    onChange: () => clearFieldError(field),
+  });
 
-    // Without a resolver, react-hook-form's `isValid` isn't reliably
-    // recomputed by reset() alone — it needs an explicit trigger() to
-    // revalidate against the values just loaded in, or the Save button
-    // stays disabled even though every field is actually filled in.
-    void trigger();
-  }, [isLoaded, profileMetaData, profileMetaDataLoading, reset, trigger, user]);
-
-  const updateLanguage = (index: number, update: Partial<Language>) => {
+  const updateLanguage = (index: number, update: Partial<LanguageValue>) => {
     setLanguages((current) =>
       current.map((item, itemIndex) =>
         itemIndex === index ? { ...item, ...update } : item,
       ),
     );
-    clearErrors("languages");
+    clearFieldError("languages");
   };
 
   const addLanguage = () => {
-    if (languages.length < 5 && languages.every((item) => item.language)) {
+    if (
+      languages.length < PROFILE_LIMITS.languagesMax &&
+      languages.every((item) => item.language)
+    ) {
       setLanguages((current) => [
         ...current,
         { language: "", proficiency: "Conversational" },
@@ -687,24 +672,20 @@ export function ProfileEditor({
   };
 
   const addSkill = () => {
-    const skill = skillInput.trim();
-
-    if (skill.length > 20) {
-      setError("skills", {
-        message: "A skill cannot be longer than 20 characters.",
-      });
-      toast.error("A skill cannot be longer than 20 characters.");
+    const message = validateSkill(skillInput, skills);
+    if (message) {
+      setFieldErrors((current) => ({ ...current, skills: message }));
+      toast.error(message);
       return;
     }
 
-    if (
-      skill &&
-      !skills.some((item) => item.toLowerCase() === skill.toLowerCase())
-    ) {
-      const updatedSkills = [...skills, skill];
+    const updatedSkills = appendSkill(skills, skillInput);
+    if (updatedSkills.length !== skills.length) {
       setSkills(updatedSkills);
       setSkillInput("");
-      if (updatedSkills.length >= 3) clearErrors("skills");
+      if (updatedSkills.length >= PROFILE_LIMITS.skillsMin) {
+        clearFieldError("skills");
+      }
     }
   };
 
@@ -716,103 +697,52 @@ export function ProfileEditor({
   const addPortfolio = async (event: SubmitEvent<HTMLFormElement>) => {
     event.preventDefault();
     const data = new FormData(event.currentTarget);
-    const coverImage = data.get("cover_image");
+    const draft = {
+      title: String(data.get("title") ?? ""),
+      category: String(data.get("category") ?? ""),
+      description: String(data.get("description") ?? ""),
+      liveUrl: String(data.get("live_url") ?? ""),
+    };
+    const draftError = Object.values(validatePortfolioDraft(draft))[0];
+    if (draftError) {
+      toast.error(draftError);
+      return;
+    }
 
+    const coverImage = data.get("cover_image");
     if (!(coverImage instanceof File) || !coverImage.size) {
       toast.error("Please select a portfolio cover image.");
       return;
     }
 
-    const coverImageUrl = await readFileAsDataUrl(coverImage);
+    const coverError = validateCoverFile(coverImage, newCoverBytes(portfolio));
+    if (coverError) {
+      toast.error(coverError);
+      return;
+    }
+
+    let coverUrl: string;
+    try {
+      coverUrl = await readFileAsDataUrl(coverImage);
+    } catch {
+      toast.error("The cover image could not be read.");
+      return;
+    }
 
     setPortfolio((current) => [
       ...current,
       {
-        client_id: crypto.randomUUID(),
-        title: String(data.get("title")),
-        category: String(data.get("category")),
-        description: String(data.get("description")),
-        live_url: String(data.get("live_url") || "") || null,
-        cover_image: {
-          imageId: "",
-          url: coverImageUrl,
-        },
+        key: crypto.randomUUID(),
+        title: draft.title.trim(),
+        category: draft.category.trim(),
+        description: draft.description.trim(),
+        liveUrl: draft.liveUrl.trim(),
+        coverUrl,
       },
     ]);
-    clearErrors("portfolios");
+    clearFieldError("portfolios");
     closePortfolioForm();
   };
-
-  const profileMutation = useMutation({
-    mutationFn: async (values: FreelancerProfileFormValues) => {
-      if (!user) throw new Error("Your account could not be loaded.");
-
-      const token = await getToken();
-      if (!token) throw new Error("Your session has expired.");
-
-      const { firstName, lastName, portfolios, ...freelancer_metadata } =
-        values;
-
-      await user.update({
-        firstName: isIdentityVerified ? (user.firstName ?? "") : firstName,
-        lastName: isIdentityVerified ? (user.lastName ?? "") : lastName,
-        unsafeMetadata: {
-          ...user.unsafeMetadata,
-          country: isIdentityVerified
-            ? user.unsafeMetadata?.country
-            : values.country,
-        },
-      });
-
-      const response = await fetch(
-        `${process.env.NEXT_PUBLIC_SERVER_URI}/freelancer/profile?role=freelancer`,
-        {
-          method: "PUT",
-          headers: {
-            Authorization: `Bearer ${token}`,
-            "Content-Type": "application/json",
-          },
-          body: JSON.stringify({
-            freelancer_metadata,
-            freelancer_portfolios: portfolios.map(
-              ({ client_id: _clientId, ...portfolio }) => portfolio,
-            ),
-          }),
-        },
-      );
-
-      const result = await response.json();
-
-      if (!response.ok) {
-        throw new Error(result.message || "The profile could not be saved.");
-      }
-
-      return result.data;
-    },
-    onSuccess: async (_profile, values) => {
-      await queryClient.invalidateQueries({ queryKey: ["profile-metadata"] });
-      await user?.reload();
-      reset(values);
-      setSavedDynamicValues(
-        JSON.stringify({
-          skills: values.skills,
-          languages: values.languages,
-          portfolio: values.portfolios,
-        }),
-      );
-      setSaved(true);
-      toast.success("Profile saved successfully.");
-      window.setTimeout(() => setSaved(false), 3000);
-      window.location.assign("/my-profile");
-    },
-    onError: (error) => {
-      toast.error(
-        error instanceof Error
-          ? error.message
-          : "The profile could not be saved.",
-      );
-    },
-  });
 
   const updateAvatar = async (event: React.ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
@@ -826,8 +756,8 @@ export function ProfileEditor({
     setAvatarPreviewUrl(URL.createObjectURL(file));
 
     try {
-      await user?.setProfileImage({ file });
-      await user?.reload();
+      await user.setProfileImage({ file });
+      await user.reload();
       toast.success("Profile photo updated.");
     } catch {
       toast.error("The profile photo could not be updated.");
@@ -851,101 +781,102 @@ export function ProfileEditor({
     [coverImagePreview],
   );
 
-  const onSubmit = (values: FreelancerProfileFormValues) => {
-    let hasCollectionError = false;
+  const onSubmit = async (scalars: ProfileScalarValues) => {
+    const lockedScalars = isIdentityVerified
+      ? {
+          ...scalars,
+          firstName: initialValues.firstName,
+          lastName: initialValues.lastName,
+          country: initialValues.country,
+          city: initialValues.city,
+        }
+      : scalars;
+    const values = {
+      ...lockedScalars,
+      languages,
+      skills,
+      portfolios: portfolio,
+    };
+    const localErrors = validateProfileValues(values, KNOWN_COUNTRIES);
+    setSaveError(null);
 
-    if (languages.some((item) => !item.language)) {
-      setError("languages", { message: "Select every language." });
-      hasCollectionError = true;
-    }
-
-    if (skills.length < 3) {
-      setError("skills", {
-        message: "Add at least 3 skills or expertise tags.",
-      });
-      hasCollectionError = true;
-    }
-
-    if (portfolio.length < 1) {
-      setError("portfolios", {
-        message: "Add at least 1 portfolio project.",
-      });
-      hasCollectionError = true;
-    }
-
-    if (hasCollectionError) {
-      toast.error("Please complete all required profile fields.");
+    if (hasFieldErrors(localErrors)) {
+      setFieldErrors(localErrors);
+      toast.error("Please fix the highlighted fields before saving.");
       return;
     }
 
-    profileMutation.mutate({
-      ...values,
-      skills,
-      languages,
-      portfolios: portfolio,
-    });
-  };
+    setFieldErrors({});
+    setSubmitting(true);
 
-  const onInvalid = () => {
-    toast.error("Please fix the highlighted fields before saving.");
+    try {
+      if (!isIdentityVerified) {
+        try {
+          await user.update({
+            firstName: values.firstName.trim(),
+            lastName: values.lastName.trim(),
+            unsafeMetadata: {
+              ...user.unsafeMetadata,
+              country: values.country,
+            },
+          });
+        } catch {
+          const message = "Your name could not be updated. Please try again.";
+          setSaveError({ message, reference: null });
+          toast.error(message);
+          return;
+        }
+      }
+
+      try {
+        await saveProfile.mutateAsync(toProfileBody(values));
+      } catch (error) {
+        const feedback = saveErrorFeedback(error);
+        setFieldErrors(feedback.fieldErrors);
+        setSaveError({
+          message: feedback.message,
+          reference: feedback.view.reference,
+        });
+        toast.error(feedback.message);
+        if (feedback.recheckSession) {
+          void recheckSession(queryClient, { role, scope });
+        }
+        return;
+      }
+
+      toast.success("Profile saved successfully.");
+      router.push(PROFILE_PATH);
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   const hasDynamicChanges =
     JSON.stringify({ skills, languages, portfolio }) !== savedDynamicValues;
 
   const canSave =
-    (isDirty || hasDynamicChanges) &&
-    isValid &&
-    skills.length >= 3 &&
-    portfolio.length >= 1 &&
-    languages.length > 0 &&
-    languages.every((item) => item.language);
-
-  const isIdentityVerified = Boolean(profileMetaData?.identityVerified);
+    (isDirty || hasDynamicChanges || profile === null) && !submitting;
 
   const formValues = useWatch({ control });
 
-  const personalFields = [
-    formValues.firstName,
-    formValues.lastName,
-    formValues.country,
-    formValues.city,
-  ];
-
-  const professionalFields = [
-    formValues.professional_title,
-    formValues.professional_description,
-    formValues.hourly_rate,
-    formValues.availability_status,
-    formValues.weekly_availability,
-    formValues.experience_level,
-  ];
-
-  const completedLanguages = languages.filter((item) => item.language).length;
-
-  const strength = (
-    Math.min(user?.hasImage ? 10 : 0) +
-    personalFields.filter(Boolean).length * 3.75 +
-    professionalFields.filter(Boolean).length * 5 +
-    Math.min(skills.length / 10, 1) * 15 +
-    Math.min(completedLanguages / 3, 1) * 10 +
-    Math.min(portfolio.length / 3, 1) * 20
-  ).toFixed(2);
-
-  const strengthSuggestions = [
-    !user?.hasImage && "Add a real profile photo.",
-    personalFields.some((field) => !field) && "Complete your personal details.",
-    professionalFields.some((field) => !field) &&
-      "Complete every professional field.",
-    skills.length < 10 && `Add ${10 - skills.length} more skills.`,
-    completedLanguages < 3 && `Add ${3 - completedLanguages} more languages.`,
-    portfolio.length < 3 &&
-      `Add ${3 - portfolio.length} more portfolio projects.`,
-  ].filter(Boolean) as string[];
+  const strength = profileStrength({
+    hasImage: user.hasImage,
+    firstName: formValues.firstName,
+    lastName: formValues.lastName,
+    country: formValues.country,
+    city: formValues.city,
+    professionalTitle: formValues.professionalTitle,
+    professionalDescription: formValues.professionalDescription,
+    hourlyRate: formValues.hourlyRate,
+    availabilityStatus: formValues.availabilityStatus,
+    weeklyAvailability: formValues.weeklyAvailability,
+    experienceLevel: formValues.experienceLevel,
+    skillCount: skills.length,
+    languageCount: languages.filter((item) => item.language).length,
+    portfolioCount: portfolio.length,
+  });
 
   useEffect(() => {
-    if (!isEditing) return;
-
     const sectionIds = [
       "profile-details",
       "professional",
@@ -974,15 +905,7 @@ export function ProfileEditor({
 
     sections.forEach((section) => observer.observe(section));
     return () => observer.disconnect();
-  }, [isEditing]);
-
-  if (!isLoaded || profileMetaDataLoading) {
-    return <ProfileSkeleton editing={isEditing} />;
-  }
-
-  if (!isEditing) {
-    return <ProfilePreview user={user} profileMetaData={profileMetaData} />;
-  }
+  }, []);
 
   return (
     <div className="min-h-svh bg-[#f4f6f2] font-(family-name:--font-dm-sans) text-[#242724]">
@@ -1040,7 +963,7 @@ export function ProfileEditor({
               </div>
               <h2 className="mt-4 flex items-center justify-center gap-1.5 text-lg font-semibold">
                 {user?.fullName}
-                {profileMetaData?.identityVerified && (
+                {isIdentityVerified && (
                   <Icon
                     icon="solar:verified-check-bold"
                     width="18"
@@ -1049,13 +972,15 @@ export function ProfileEditor({
                 )}
               </h2>
               <p className="mt-1 text-xs text-[#777c74]">
-                {profileMetaData?.professional_title}
+                {profile?.professionalTitle}
               </p>
               <div className="mt-5 flex items-center justify-between text-xs">
                 <span className="font-medium">Profile strength</span>
                 <span className="flex items-center gap-1.5">
-                  <strong className="text-[#52784f]">{strength}%</strong>
-                  {parseInt(strength) < 100 && (
+                  <strong className="text-[#52784f]">
+                    {strength.percent}%
+                  </strong>
+                  {strength.percent < 100 && (
                     <span className="group relative">
                       <button
                         type="button"
@@ -1068,7 +993,7 @@ export function ProfileEditor({
                         <strong className="mb-1 block font-semibold">
                           Reach 100%
                         </strong>
-                        {strengthSuggestions.map((suggestion) => (
+                        {strength.suggestions.map((suggestion) => (
                           <span
                             key={suggestion}
                             className="block text-white/75"
@@ -1084,7 +1009,7 @@ export function ProfileEditor({
               <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-[#e6e9e3]">
                 <div
                   className="h-full rounded-full bg-[#648b61] transition-all"
-                  style={{ width: `${strength}%` }}
+                  style={{ width: `${strength.percent}%` }}
                 />
               </div>
             </section>
@@ -1115,7 +1040,7 @@ export function ProfileEditor({
           </aside>
 
           <form
-            onSubmit={handleSubmit(onSubmit, onInvalid)}
+            onSubmit={handleSubmit(onSubmit)}
             className="grid gap-5"
             noValidate
           >
@@ -1137,13 +1062,11 @@ export function ProfileEditor({
                   <input
                     className={`${inputClass} disabled:cursor-not-allowed disabled:bg-black/3 disabled:text-[#8a8f87]`}
                     disabled={isIdentityVerified}
-                    {...register("firstName", {
-                      required: "First name is required.",
-                    })}
+                    {...register("firstName", clearOnChange("firstName"))}
                   />
-                  {errors.firstName && (
+                  {fieldErrors.firstName && (
                     <span className="text-xs font-medium text-[#a44c4c]">
-                      {errors.firstName.message}
+                      {fieldErrors.firstName}
                     </span>
                   )}
                 </label>
@@ -1152,36 +1075,19 @@ export function ProfileEditor({
                   <input
                     className={`${inputClass} disabled:cursor-not-allowed disabled:bg-black/3 disabled:text-[#8a8f87]`}
                     disabled={isIdentityVerified}
-                    {...register("lastName", {
-                      required: "Last name is required.",
-                    })}
+                    {...register("lastName", clearOnChange("lastName"))}
                   />
-                  {errors.lastName && (
+                  {fieldErrors.lastName && (
                     <span className="text-xs font-medium text-[#a44c4c]">
-                      {errors.lastName.message}
+                      {fieldErrors.lastName}
                     </span>
                   )}
                 </label>
                 <label className={labelClass}>
                   Country *
                   <select
-                    {...register("country", {
-                      required: "Country is required.",
-                    })}
+                    {...register("country", clearOnChange("country"))}
                     disabled={isIdentityVerified}
-                    defaultValue={(() => {
-                      const savedCountry = user?.unsafeMetadata?.country;
-
-                      if (typeof savedCountry !== "string") return "";
-
-                      return (
-                        countries.find(
-                          (country) =>
-                            country.code === savedCountry ||
-                            country.name === savedCountry,
-                        )?.code ?? ""
-                      );
-                    })()}
                     className="mt-2 h-11 w-full rounded-xl border border-black/10 bg-white px-3 text-sm font-normal outline-none focus:border-[#6e916a] disabled:cursor-not-allowed disabled:bg-black/3 disabled:text-[#8a8f87]"
                   >
                     <option value="" disabled>
@@ -1193,9 +1099,9 @@ export function ProfileEditor({
                       </option>
                     ))}
                   </select>
-                  {errors.country && (
+                  {fieldErrors.country && (
                     <span className="text-xs font-medium text-[#a44c4c]">
-                      {errors.country.message}
+                      {fieldErrors.country}
                     </span>
                   )}
                 </label>
@@ -1205,11 +1111,11 @@ export function ProfileEditor({
                     className={`${inputClass} disabled:cursor-not-allowed disabled:bg-black/3 disabled:text-[#8a8f87]`}
                     placeholder="New York"
                     disabled={isIdentityVerified}
-                    {...register("city", { required: "City is required." })}
+                    {...register("city", clearOnChange("city"))}
                   />
-                  {errors.city && (
+                  {fieldErrors.city && (
                     <span className="text-xs font-medium text-[#a44c4c]">
-                      {errors.city.message}
+                      {fieldErrors.city}
                     </span>
                   )}
                 </label>
@@ -1260,8 +1166,7 @@ export function ProfileEditor({
                         value={item.proficiency}
                         onChange={(event) =>
                           updateLanguage(index, {
-                            proficiency: event.target
-                              .value as Language["proficiency"],
+                            proficiency: event.target.value,
                           })
                         }
                         className={inputClass}
@@ -1301,9 +1206,9 @@ export function ProfileEditor({
                     <Icon icon="solar:add-circle-linear" width="18" />
                     Add language
                   </button>
-                  {errors.languages && (
+                  {fieldErrors.languages && (
                     <span className="text-xs font-medium text-[#a44c4c]">
-                      {errors.languages.message}
+                      {fieldErrors.languages}
                     </span>
                   )}
                 </div>
@@ -1321,13 +1226,14 @@ export function ProfileEditor({
                   <input
                     className={inputClass}
                     placeholder="Software Engineer"
-                    {...register("professional_title", {
-                      required: "Professional title is required.",
-                    })}
+                    {...register(
+                      "professionalTitle",
+                      clearOnChange("professionalTitle"),
+                    )}
                   />
-                  {errors.professional_title && (
+                  {fieldErrors.professionalTitle && (
                     <span className="text-xs font-medium text-[#a44c4c]">
-                      {errors.professional_title.message}
+                      {fieldErrors.professionalTitle}
                     </span>
                   )}
                 </label>
@@ -1336,19 +1242,15 @@ export function ProfileEditor({
                   <textarea
                     placeholder="Write something about your profession"
                     rows={7}
-                    {...register("professional_description", {
-                      required: "Professional description is required.",
-                      minLength: {
-                        value: 80,
-                        message:
-                          "Professional description must be at least 80 characters.",
-                      },
-                    })}
+                    {...register(
+                      "professionalDescription",
+                      clearOnChange("professionalDescription"),
+                    )}
                     className="w-full resize-none rounded-xl border border-black/10 bg-white p-3.5 text-sm leading-6 outline-none focus:border-[#71936e] focus:ring-3 focus:ring-[#71936e]/10"
                   />
-                  {errors.professional_description && (
+                  {fieldErrors.professionalDescription && (
                     <span className="text-xs font-medium text-[#a44c4c]">
-                      {errors.professional_description.message}
+                      {fieldErrors.professionalDescription}
                     </span>
                   )}
                 </label>
@@ -1364,26 +1266,18 @@ export function ProfileEditor({
                         min="5"
                         max="1000"
                         className={`${inputClass} px-8`}
-                        {...register("hourly_rate", {
-                          required: "Hourly rate is required.",
+                        {...register("hourlyRate", {
                           valueAsNumber: true,
-                          min: {
-                            value: 5,
-                            message: "Hourly rate must be at least $5.",
-                          },
-                          max: {
-                            value: 1000,
-                            message: "Hourly rate cannot exceed $1,000.",
-                          },
+                          ...clearOnChange("hourlyRate"),
                         })}
                       />
                       <span className="absolute inset-y-0 right-3.5 flex items-center text-xs text-[#777c74]">
                         / hour
                       </span>
                     </span>
-                    {errors.hourly_rate && (
+                    {fieldErrors.hourlyRate && (
                       <span className="text-xs font-medium text-[#a44c4c]">
-                        {errors.hourly_rate.message}
+                        {fieldErrors.hourlyRate}
                       </span>
                     )}
                   </label>
@@ -1391,17 +1285,18 @@ export function ProfileEditor({
                     Availability status *
                     <select
                       className={inputClass}
-                      {...register("availability_status", {
-                        required: "Availability status is required.",
-                      })}
+                      {...register(
+                        "availabilityStatus",
+                        clearOnChange("availabilityStatus"),
+                      )}
                     >
                       <option value="AVAILABLE">Available</option>
                       <option value="LIMITED">Limited availability</option>
                       <option value="UNAVAILABLE">Not available</option>
                     </select>
-                    {errors.availability_status && (
+                    {fieldErrors.availabilityStatus && (
                       <span className="text-xs font-medium text-[#a44c4c]">
-                        {errors.availability_status.message}
+                        {fieldErrors.availabilityStatus}
                       </span>
                     )}
                   </label>
@@ -1409,17 +1304,18 @@ export function ProfileEditor({
                     Weekly availability *
                     <select
                       className={inputClass}
-                      {...register("weekly_availability", {
-                        required: "Weekly availability is required.",
-                      })}
+                      {...register(
+                        "weeklyAvailability",
+                        clearOnChange("weeklyAvailability"),
+                      )}
                     >
                       <option>Less than 20 hours / week</option>
                       <option>20–30 hours / week</option>
                       <option>30+ hours / week</option>
                     </select>
-                    {errors.weekly_availability && (
+                    {fieldErrors.weeklyAvailability && (
                       <span className="text-xs font-medium text-[#a44c4c]">
-                        {errors.weekly_availability.message}
+                        {fieldErrors.weeklyAvailability}
                       </span>
                     )}
                   </label>
@@ -1427,17 +1323,18 @@ export function ProfileEditor({
                     Experience level *
                     <select
                       className={inputClass}
-                      {...register("experience_level", {
-                        required: "Experience level is required.",
-                      })}
+                      {...register(
+                        "experienceLevel",
+                        clearOnChange("experienceLevel"),
+                      )}
                     >
                       <option value="Entry">Entry</option>
                       <option value="Intermediate">Intermediate</option>
                       <option value="Expert">Expert</option>
                     </select>
-                    {errors.experience_level && (
+                    {fieldErrors.experienceLevel && (
                       <span className="text-xs font-medium text-[#a44c4c]">
-                        {errors.experience_level.message}
+                        {fieldErrors.experienceLevel}
                       </span>
                     )}
                   </label>
@@ -1468,9 +1365,10 @@ export function ProfileEditor({
                         );
                         setSkills(updatedSkills);
                         if (updatedSkills.length < 3) {
-                          setError("skills", {
-                            message: "Add at least 3 skills or expertise tags.",
-                          });
+                          setFieldErrors((current) => ({
+                            ...current,
+                            skills: SKILLS_MESSAGE,
+                          }));
                         }
                       }}
                       aria-label={`Remove ${skill}`}
@@ -1509,9 +1407,9 @@ export function ProfileEditor({
                 {skills.length} of 15 skills added · 20 characters maximum per
                 skill
               </p>
-              {errors.skills && (
+              {fieldErrors.skills && (
                 <p className="mt-2 text-xs font-medium text-[#a44c4c]">
-                  {errors.skills.message}
+                  {fieldErrors.skills}
                 </p>
               )}
             </SectionCard>
@@ -1527,31 +1425,33 @@ export function ProfileEditor({
               <div className="grid gap-5 md:grid-cols-2 2xl:grid-cols-3">
                 {portfolio.map((project) => (
                   <article
-                    key={project.client_id}
+                    key={project.key}
                     className="group flex min-w-0 flex-col overflow-hidden rounded-xl border border-black/9 bg-white transition duration-200 hover:-translate-y-0.5 hover:border-black/14 hover:shadow hover:shadow-black/2"
                   >
                     <div
                       className="relative aspect-video overflow-hidden bg-[#e4ead8] bg-cover bg-center"
                       style={{
-                        backgroundImage: `url(${project.cover_image.url})`,
+                        backgroundImage: `url(${JSON.stringify(project.coverUrl)})`,
                       }}
                     >
                       <div className="absolute inset-0 bg-linear-to-t from-black/28 via-transparent to-transparent opacity-70" />
                       <button
                         type="button"
-                        onClick={() =>
-                          setPortfolio((current) => {
-                            const updatedPortfolio = current.filter(
-                              (item) => item.client_id !== project.client_id,
-                            );
-                            if (updatedPortfolio.length < 1) {
-                              setError("portfolios", {
-                                message: "Add at least 1 portfolio project.",
-                              });
-                            }
-                            return updatedPortfolio;
-                          })
-                        }
+                        onClick={() => {
+                          const updatedPortfolio = portfolio.filter(
+                            (item) => item.key !== project.key,
+                          );
+                          setPortfolio(updatedPortfolio);
+                          if (
+                            updatedPortfolio.length <
+                            PROFILE_LIMITS.portfoliosMin
+                          ) {
+                            setFieldErrors((current) => ({
+                              ...current,
+                              portfolios: PORTFOLIOS_MIN_MESSAGE,
+                            }));
+                          }
+                        }}
                         aria-label={`Remove ${project.title}`}
                         className="absolute top-3 right-3 flex h-9 w-9 cursor-pointer items-center justify-center rounded-full border border-white/65 bg-white/92 text-[#565d54] shadow-md transition hover:bg-white hover:text-[#a44c4c] focus-visible:opacity-100 group-hover:opacity-100 md:opacity-0"
                       >
@@ -1569,9 +1469,9 @@ export function ProfileEditor({
                         {project.description}
                       </p>
                       <div className="mt-5 border-t border-black/7 pt-4">
-                        {project.live_url ? (
+                        {linkOrNull(project.liveUrl) ? (
                           <a
-                            href={project.live_url}
+                            href={linkOrNull(project.liveUrl) ?? undefined}
                             target="_blank"
                             rel="noreferrer"
                             className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#52784f] transition hover:text-[#365f34]"
@@ -1594,7 +1494,8 @@ export function ProfileEditor({
                 <button
                   type="button"
                   onClick={() => setShowPortfolioForm(true)}
-                  className="flex min-h-72 cursor-pointer flex-col items-center justify-center rounded-2xl border border-dashed border-black/16 bg-[#fafbf9] p-6 text-center transition hover:border-[#8faa8c] hover:bg-[#f4f8f2]"
+                  disabled={portfolio.length >= PROFILE_LIMITS.portfoliosMax}
+                  className="flex min-h-72 cursor-pointer flex-col items-center justify-center rounded-2xl border border-dashed border-black/16 bg-[#fafbf9] p-6 text-center transition hover:border-[#8faa8c] hover:bg-[#f4f8f2] disabled:cursor-not-allowed disabled:opacity-45"
                 >
                   <span className="flex h-12 w-12 items-center justify-center rounded-2xl bg-[#e7f1e4] text-[#52784f]">
                     <Icon icon="solar:add-circle-linear" width="24" />
@@ -1608,23 +1509,34 @@ export function ProfileEditor({
                   </span>
                 </button>
               </div>
-              {errors.portfolios && (
+              {fieldErrors.portfolios && (
                 <p className="mt-3 text-xs font-medium text-[#a44c4c]">
-                  {errors.portfolios.message}
+                  {fieldErrors.portfolios}
                 </p>
               )}
             </SectionCard>
 
             <div className="sticky bottom-4 z-20 flex items-center justify-between gap-4 rounded-2xl border border-black/9 bg-white/95 p-4 shadow-xl shadow-black/8 backdrop-blur">
-              <p className="hidden text-xs text-[#777c74] sm:block">
-                Review your changes before saving.
-              </p>
+              {saveError ? (
+                <p role="alert" className="text-xs text-[#a44c4c]">
+                  {saveError.message}
+                  {saveError.reference && (
+                    <span className="block text-[#93978f]">
+                      Reference {saveError.reference}
+                    </span>
+                  )}
+                </p>
+              ) : (
+                <p className="hidden text-xs text-[#777c74] sm:block">
+                  Review your changes before saving.
+                </p>
+              )}
               <button
                 type="submit"
                 disabled={!canSave}
                 className="ml-auto cursor-pointer rounded-xl bg-[#252724] px-6 py-3 text-sm font-semibold text-white hover:bg-[#3b3e39] disabled:cursor-not-allowed disabled:opacity-45"
               >
-                {profileMutation.isPending ? "Saving..." : "Save profile"}
+                {submitting ? "Saving..." : "Save profile"}
               </button>
             </div>
           </form>
@@ -1669,6 +1581,7 @@ export function ProfileEditor({
                 <input
                   name="title"
                   required
+                  maxLength={PROFILE_LIMITS.portfolioTitle}
                   className={inputClass}
                   placeholder="e.g. Fintech mobile experience"
                 />
@@ -1678,6 +1591,7 @@ export function ProfileEditor({
                 <input
                   name="category"
                   required
+                  maxLength={PROFILE_LIMITS.portfolioCategory}
                   className={inputClass}
                   placeholder="e.g. Web application"
                 />
@@ -1687,7 +1601,8 @@ export function ProfileEditor({
                 <textarea
                   name="description"
                   required
-                  minLength={40}
+                  minLength={PROFILE_LIMITS.portfolioDescriptionMin}
+                  maxLength={PROFILE_LIMITS.portfolioDescription}
                   rows={4}
                   className="resize-none rounded-xl border border-black/10 p-3.5 text-sm leading-6 outline-none focus:border-[#71936e]"
                   placeholder="What did you build, what was your role, and what changed?"
@@ -1707,6 +1622,7 @@ export function ProfileEditor({
                   <input
                     name="live_url"
                     type="url"
+                    maxLength={PROFILE_LIMITS.liveUrl}
                     className={`${inputClass} pl-10`}
                     placeholder="https://your-project.com"
                   />
@@ -1742,7 +1658,7 @@ export function ProfileEditor({
                 <input
                   name="cover_image"
                   type="file"
-                  accept="image/png,image/jpeg,image/webp"
+                  accept={COVER_ACCEPT}
                   required
                   className="sr-only"
                   onChange={(event) => {
@@ -1771,20 +1687,6 @@ export function ProfileEditor({
               </button>
             </div>
           </form>
-        </div>
-      )}
-
-      {saved && (
-        <div
-          role="status"
-          className="fixed right-5 bottom-5 z-60 flex items-center gap-3 rounded-xl bg-[#252724] px-5 py-3.5 text-sm font-semibold text-white shadow-xl"
-        >
-          <Icon
-            icon="solar:check-circle-bold"
-            width="20"
-            className="text-[#9ac296]"
-          />
-          Profile saved successfully
         </div>
       )}
     </div>

@@ -5,89 +5,29 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { sidebarNavigation } from "./navigation";
 import Image from "next/image";
-import { getToken, useUser } from "@clerk/nextjs";
-import { useQuery } from "@tanstack/react-query";
+import { useUser } from "@clerk/nextjs";
 import { useState } from "react";
 import { emptyJobFilters, JobFilters } from "../jobs/job-filter-popover";
+import { useFreelancerProfile } from "../../hooks/use-freelancer-profile";
+import {
+  profileStrength,
+  strengthInputFromProfile,
+} from "@/lib/freelancer-profile";
 
 export function WorkspaceSidebar() {
   const { user, isLoaded } = useUser();
   const [filters, setFilters] = useState<JobFilters>(emptyJobFilters);
 
-  const { data: profileMetaData, isLoading: profileMetaDataLoading } = useQuery(
-    {
-      queryKey: ["profile-metadata"],
-      enabled: Boolean(user),
-      queryFn: async () => {
-        const token = await getToken();
+  const { data: profileMetaData, isLoading: profileMetaDataLoading } =
+    useFreelancerProfile(Boolean(user));
 
-        const response = await fetch(
-          `${process.env.NEXT_PUBLIC_SERVER_URI}/freelancer/profile?role=freelancer`,
-          {
-            headers: {
-              Authorization: `Bearer ${token}`,
-            },
-            cache: "no-store",
-          },
-        );
-
-        const result = await response.json();
-
-        if (!response.ok) {
-          throw new Error(
-            result.message || "The client profile could not be loaded.",
-          );
-        }
-
-        return result.data;
-      },
-    },
+  const strength = profileStrength(
+    strengthInputFromProfile(profileMetaData, {
+      hasImage: Boolean(user?.hasImage),
+      firstName: user?.firstName,
+      lastName: user?.lastName,
+    }),
   );
-
-  const personalFields = [
-    user?.firstName,
-    user?.lastName,
-    profileMetaData?.country,
-    profileMetaData?.city,
-  ];
-
-  const professionalFields = [
-    profileMetaData?.professional_title,
-    profileMetaData?.professional_description,
-    profileMetaData?.hourly_rate,
-    profileMetaData?.availability_status,
-    profileMetaData?.weekly_availability,
-    profileMetaData?.experience_level,
-  ];
-
-  const skills = profileMetaData?.skills ?? [];
-  const portfolios = profileMetaData?.portfolios ?? [];
-  const completedLanguages =
-    profileMetaData?.languages?.filter(
-      (item: { language: string }) => item.language,
-    ).length ?? 0;
-
-  const strength = Number(
-    (
-      (user?.hasImage ? 10 : 0) +
-      personalFields.filter(Boolean).length * 3.75 +
-      professionalFields.filter(Boolean).length * 5 +
-      Math.min(skills.length / 10, 1) * 15 +
-      Math.min(completedLanguages / 3, 1) * 10 +
-      Math.min(portfolios.length / 3, 1) * 20
-    ).toFixed(2),
-  );
-
-  const strengthSuggestions = [
-    !user?.hasImage && "Add a real profile photo.",
-    personalFields.some((field) => !field) && "Complete your personal details.",
-    professionalFields.some((field) => !field) &&
-      "Complete every professional field.",
-    skills.length < 10 && `Add ${10 - skills.length} more skills.`,
-    completedLanguages < 3 && `Add ${3 - completedLanguages} more languages.`,
-    portfolios.length < 3 &&
-      `Add ${3 - portfolios.length} more portfolio projects.`,
-  ].filter(Boolean) as string[];
 
   const profileLoading = !isLoaded || profileMetaDataLoading;
   const pathname = usePathname();
@@ -120,8 +60,8 @@ export function WorkspaceSidebar() {
         <section className="min-w-0 rounded-2xl border border-black/8 bg-white p-5">
           <div className="flex items-center gap-3">
             <Image
-              src={user?.imageUrl!}
-              alt={user?.fullName!}
+              src={user?.imageUrl ?? ""}
+              alt={user?.fullName ?? ""}
               width={40}
               height={40}
               className="flex object-cover h-12 w-12 items-center justify-center rounded-full"
@@ -138,14 +78,14 @@ export function WorkspaceSidebar() {
                 )}
               </h2>
               <p className="truncate text-xs text-[#7b8078]">
-                {profileMetaData?.professional_title}
+                {profileMetaData?.professionalTitle}
               </p>
             </div>
           </div>
           <div className="mt-5 flex items-center justify-between text-xs">
             <span className="font-medium">Profile strength</span>
-            <strong className="text-[#52784f]">{strength}%</strong>
-            {isLoaded && !profileMetaDataLoading && strength < 100 && (
+            <strong className="text-[#52784f]">{strength.percent}%</strong>
+            {isLoaded && !profileMetaDataLoading && strength.percent < 100 && (
               <span className="group relative">
                 <button
                   type="button"
@@ -158,7 +98,7 @@ export function WorkspaceSidebar() {
                   <strong className="mb-1 block font-semibold">
                     Reach 100%
                   </strong>
-                  {strengthSuggestions.map((suggestion: any) => (
+                  {strength.suggestions.map((suggestion) => (
                     <span key={suggestion} className="block text-white/75">
                       • {suggestion}
                     </span>
@@ -170,7 +110,7 @@ export function WorkspaceSidebar() {
           <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-[#e6e9e3]">
             <div
               className="h-full rounded-full bg-[#648b61]"
-              style={{ width: `${strength}%` }}
+              style={{ width: `${strength.percent}%` }}
             />
           </div>
           <Link

@@ -6,6 +6,7 @@ import { useQuery } from "@tanstack/react-query";
 import Image from "next/image";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
+import { useFreelancerProfile } from "../../hooks/use-freelancer-profile";
 
 const accountItems = [
   {
@@ -32,35 +33,8 @@ export function AccountDropdown() {
   const [open, setOpen] = useState(false);
   const { user, isLoaded } = useUser();
 
-  const { data: profileMetaData, isLoading: profileMetaDataLoading } = useQuery(
-    {
-      queryKey: ["profile-metadata"],
-      enabled: Boolean(user),
-      queryFn: async () => {
-        const token = await getToken();
-
-        const response = await fetch(
-          `${process.env.NEXT_PUBLIC_SERVER_URI}/freelancer/profile?role=freelancer`,
-          {
-            headers: {
-              Authorization: `Bearer ${token}`,
-            },
-            cache: "no-store",
-          },
-        );
-
-        const result = await response.json();
-
-        if (!response.ok) {
-          throw new Error(
-            result.message || "The client profile could not be loaded.",
-          );
-        }
-
-        return result.data;
-      },
-    },
-  );
+  const { data: profileMetaData, isLoading: profileMetaDataLoading } =
+    useFreelancerProfile(Boolean(user));
 
   const { data: agencyMembership } = useQuery({
     queryKey: ["agency-membership"],
@@ -131,8 +105,8 @@ export function AccountDropdown() {
       >
         {isLoaded ? (
           <Image
-            src={user?.imageUrl!}
-            alt={user?.fullName!}
+            src={user?.imageUrl ?? ""}
+            alt={user?.fullName ?? ""}
             width={40}
             height={40}
             className="h-8 w-8 rounded-full object-cover"
@@ -158,8 +132,8 @@ export function AccountDropdown() {
         >
           <div className="flex items-center gap-3 border-b border-black/7 p-4">
             <Image
-              src={user?.imageUrl!}
-              alt={user?.fullName!}
+              src={user?.imageUrl ?? ""}
+              alt={user?.fullName ?? ""}
               width={40}
               height={40}
               className="h-11 w-11 rounded-full object-cover"
@@ -169,7 +143,7 @@ export function AccountDropdown() {
               <p className="mt-0.5 truncate text-[11px] text-[#7b8078]">
                 {profileMetaDataLoading
                   ? "Loading..."
-                  : profileMetaData?.professional_title}
+                  : profileMetaData?.professionalTitle}
               </p>
             </div>
             <span className="rounded-full bg-[#e6f2e3] px-2 py-1 text-[9px] font-semibold text-[#477344]">
