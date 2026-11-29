@@ -94,8 +94,17 @@ describe("log event counter", () => {
     expect(await dataPoints("app.log.events")).toEqual([]);
   });
 
-  it("allowlists the evaluated, wave one, outbox, Clerk and Stripe inbox names", () => {
-    expect(COUNTED_LOG_EVENTS.size).toBe(27);
+  it("allowlists the evaluated, wave one, outbox, Clerk, Stripe inbox and cron leader names", () => {
+    expect(COUNTED_LOG_EVENTS.size).toBe(31);
+  });
+
+  it.each([
+    "cron.leader.skipped",
+    "cron.leader.skipped_would_have",
+    "cron.leader.lock_failed",
+    "cron.leader.lock_lost",
+  ])("counts the cron leader log %s", (eventName) => {
+    expect(COUNTED_LOG_EVENTS.has(eventName)).toBe(true);
   });
 
   it.each([

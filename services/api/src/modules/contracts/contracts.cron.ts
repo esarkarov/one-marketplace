@@ -1,6 +1,7 @@
 import cron from "node-cron";
 import { env } from "@/config/env.js";
 import { logger } from "@/config/logger.js";
+import { runAsCronLeader } from "@/infrastructure/utils/cron-leader.utils.js";
 import { errorCodeForLog } from "@/shared/logging/sanitize-log.js";
 import { detectOrphanPaidSessions } from "./services/contracts.orphan-payment-detection.service.js";
 import { reconcileCancelledContractRefunds } from "./services/contracts.refund-reconciliation.service.js";
@@ -24,7 +25,9 @@ const logSafely = async (write: () => Promise<void>): Promise<void> => {
 
 const runReconciliation = async (mode: "detect" | "on"): Promise<void> => {
   try {
-    await reconcileCancelledContractRefunds({ mode });
+    await runAsCronLeader("refund-reconciliation", () =>
+      reconcileCancelledContractRefunds({ mode }),
+    );
   } catch (error) {
     await logSafely(() =>
       logger.error({
@@ -109,7 +112,9 @@ let inFlightOrphanRun: Promise<void> | undefined;
 
 const runOrphanDetection = async (): Promise<void> => {
   try {
-    await detectOrphanPaidSessions();
+    await runAsCronLeader("orphan-payment-detection", () =>
+      detectOrphanPaidSessions(),
+    );
   } catch (error) {
     await logSafely(() =>
       logger.error({

@@ -19,6 +19,9 @@ vi.mock("@/config/logger.js", () => ({
 vi.mock("@/database/client.js", () => ({
   pool: { end: hoisted.poolEnd },
 }));
+vi.mock("@/database/advisory-lock.js", () => ({
+  closeAdvisoryLockSessions: vi.fn(),
+}));
 vi.mock("@/infrastructure/cache/redis.client.js", () => ({
   disconnectRedis: vi.fn(),
 }));
@@ -49,7 +52,7 @@ vi.mock("@/modules/payouts/payouts.cron.js", () => ({
 }));
 
 const flush = async () => {
-  for (let i = 0; i < 40; i += 1) {
+  for (let i = 0; i < 60; i += 1) {
     await Promise.resolve();
   }
 };

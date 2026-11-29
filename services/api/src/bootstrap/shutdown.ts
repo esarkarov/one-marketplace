@@ -1,4 +1,5 @@
 import { logger, rootLogger } from "@/config/logger.js";
+import { closeAdvisoryLockSessions } from "@/database/advisory-lock.js";
 import { pool } from "@/database/client.js";
 import { disconnectRedis } from "@/infrastructure/cache/redis.client.js";
 import { stopDeadLetterMonitor } from "@/infrastructure/events/notification.monitor.js";
@@ -235,6 +236,7 @@ export const shutdown = async (reason: ShutdownReason): Promise<void> => {
   await runStep("dead letter monitor", stopDeadLetterMonitor);
   await runStep("rabbitmq", () => closeRabbit(SHUTDOWN_TIMEOUT_MS));
   await runStep("redis", disconnectRedis);
+  await runStep("cron leader locks", closeAdvisoryLockSessions);
   await runStep("database pool", () => pool.end());
   await runStep("telemetry", () => shutdownTelemetry());
 

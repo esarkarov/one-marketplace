@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const hoisted = vi.hoisted(() => ({
   order: [] as string[],
+  lockOrder: [] as string[],
   rabbitOrder: [] as string[],
   outboxOrder: [] as string[],
   waitForOutboxRun: vi.fn(),
@@ -40,6 +41,11 @@ vi.mock("@/config/logger.js", () => ({
 }));
 vi.mock("@/database/client.js", () => ({
   pool: { end: hoisted.poolEnd },
+}));
+vi.mock("@/database/advisory-lock.js", () => ({
+  closeAdvisoryLockSessions: async () => {
+    hoisted.lockOrder.push("close-cron-leader-locks");
+  },
 }));
 vi.mock("@/infrastructure/cache/redis.client.js", () => ({
   disconnectRedis: vi.fn(),
@@ -106,6 +112,7 @@ describe("shutdown payout drain", () => {
   beforeEach(() => {
     vi.resetModules();
     hoisted.order.length = 0;
+    hoisted.lockOrder.length = 0;
     hoisted.rabbitOrder.length = 0;
     hoisted.outboxOrder.length = 0;
     hoisted.waitForOutboxRun.mockReset().mockResolvedValue(undefined);
@@ -378,6 +385,47 @@ describe("shutdown payout drain", () => {
 
     expect(seen).toEqual([{ poolEnded: true, exited: false }]);
     expect(exit).toHaveBeenCalledWith(0);
+  });
+
+  it("releases cron leader locks after the runs drain and before the pool closes", async () => {
+    hoisted.waitForPayoutRun.mockImplementation(async () => {
+      hoisted.lockOrder.push("payout-drained");
+    });
+    hoisted.waitForRefundRun.mockImplementation(async () => {
+      hoisted.lockOrder.push("refund-drained");
+    });
+    hoisted.poolEnd.mockImplementation(async () => {
+      hoisted.lockOrder.push("pool-end");
+    });
+    const { shutdown } = await import("@/bootstrap/shutdown.js");
+
+    await shutdown("SIGTERM");
+
+    expect(hoisted.lockOrder).toEqual([
+      "payout-drained",
+      "refund-drained",
+      "close-cron-leader-locks",
+      "pool-end",
+    ]);
+  });
+
+  it("releases cron leader locks before the pool closes when a run outlasts the drain bound", async () => {
+    vi.useFakeTimers();
+    hoisted.waitForPayoutRun.mockReturnValue(
+      new Promise<void>(() => undefined),
+    );
+    hoisted.poolEnd.mockImplementation(async () => {
+      hoisted.lockOrder.push("pool-end");
+    });
+    const { shutdown, PAYOUT_DRAIN_TIMEOUT_MS } =
+      await import("@/bootstrap/shutdown.js");
+
+    const done = shutdown("SIGTERM");
+    await vi.advanceTimersByTimeAsync(PAYOUT_DRAIN_TIMEOUT_MS + 1);
+    await done;
+
+    expect(hoisted.warn).toHaveBeenCalledTimes(1);
+    expect(hoisted.lockOrder).toEqual(["close-cron-leader-locks", "pool-end"]);
   });
 
   it("keeps the drain bound below the forced-exit timeout", async () => {

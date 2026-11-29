@@ -6,6 +6,19 @@ const mocks = vi.hoisted(() => ({
   error: vi.fn(),
 }));
 
+const leader = vi.hoisted(() => ({
+  names: [] as string[],
+  ran: { current: true },
+}));
+
+vi.mock("@/infrastructure/utils/cron-leader.utils.js", () => ({
+  runAsCronLeader: async (name: string, tick: () => Promise<unknown>) => {
+    leader.names.push(name);
+    if (!leader.ran.current) return { ran: false };
+    return { ran: true, value: await tick() };
+  },
+}));
+
 vi.mock("@/config/logger.js", () => ({
   logger: { info: mocks.info, error: mocks.error },
 }));
@@ -74,5 +87,31 @@ describe("stripe event retention run", () => {
     await waitForStripeEventRetentionRun();
 
     expect(mocks.sweep).toHaveBeenCalledOnce();
+  });
+});
+
+describe("stripe event retention cron leader", () => {
+  beforeEach(() => {
+    leader.names.length = 0;
+    leader.ran.current = true;
+  });
+
+  it("runs each sweep through the cron leader as stripe-event-retention", async () => {
+    mocks.sweep.mockResolvedValue(0);
+
+    await runStripeEventRetentionNow();
+
+    expect(leader.names).toEqual(["stripe-event-retention"]);
+    expect(mocks.sweep).toHaveBeenCalledTimes(1);
+  });
+
+  it("neither sweeps nor logs when the leader skips the tick", async () => {
+    leader.ran.current = false;
+
+    await runStripeEventRetentionNow();
+
+    expect(mocks.sweep).not.toHaveBeenCalled();
+    expect(mocks.info).not.toHaveBeenCalled();
+    expect(mocks.error).not.toHaveBeenCalled();
   });
 });

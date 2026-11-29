@@ -1,5 +1,6 @@
 import cron from "node-cron";
 import { logger } from "@/config/logger.js";
+import { runAsCronLeader } from "@/infrastructure/utils/cron-leader.utils.js";
 import { errorCodeForLog } from "@/shared/logging/sanitize-log.js";
 import {
   STRIPE_EVENT_RETENTION_CRON_EXPRESSION,
@@ -20,7 +21,12 @@ const logSafely = async (write: () => Promise<void>): Promise<void> => {
 
 const runRetention = async (): Promise<void> => {
   try {
-    const deleted = await sweepProcessedStripeEvents();
+    const outcome = await runAsCronLeader(
+      "stripe-event-retention",
+      sweepProcessedStripeEvents,
+    );
+    if (!outcome.ran) return;
+    const deleted = outcome.value;
     if (deleted === 0) return;
     await logSafely(() =>
       logger.info({

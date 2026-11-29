@@ -1,6 +1,7 @@
 import cron from "node-cron";
 import { processDuePayouts } from "./services/payouts.service.js";
 import { logger } from "@/config/logger.js";
+import { runAsCronLeader } from "@/infrastructure/utils/cron-leader.utils.js";
 import { errorLogAttributes } from "@/shared/logging/sanitize-log.js";
 
 const PAYOUT_CRON_EXPRESSION = "0 * * * *";
@@ -10,7 +11,7 @@ let inFlightRun: Promise<void> | undefined;
 
 const runScheduledPayouts = async (): Promise<void> => {
   try {
-    await processDuePayouts();
+    await runAsCronLeader("freelancer-payouts", processDuePayouts);
   } catch (error) {
     await logger.error({
       message: "Scheduled task failed",

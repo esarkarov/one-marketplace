@@ -14,6 +14,19 @@ const hoisted = vi.hoisted(() => ({
   loggerError: vi.fn(),
 }));
 
+const leader = vi.hoisted(() => ({
+  names: [] as string[],
+  ran: { current: true },
+}));
+
+vi.mock("@/infrastructure/utils/cron-leader.utils.js", () => ({
+  runAsCronLeader: async (name: string, tick: () => Promise<unknown>) => {
+    leader.names.push(name);
+    if (!leader.ran.current) return { ran: false };
+    return { ran: true, value: await tick() };
+  },
+}));
+
 vi.mock("node-cron", () => ({
   default: {
     schedule: (
@@ -256,5 +269,44 @@ describe("refund reconciliation cron", () => {
       await expect(stopRefundReconciliationCron()).resolves.toBeUndefined();
       expect(hoisted.destroy).not.toHaveBeenCalled();
     });
+  });
+});
+
+describe("refund reconciliation cron leader", () => {
+  beforeEach(() => {
+    hoisted.scheduled.length = 0;
+    hoisted.reconcile.mockReset().mockResolvedValue({});
+    hoisted.loggerInfo.mockReset().mockResolvedValue(undefined);
+    leader.names.length = 0;
+    leader.ran.current = true;
+  });
+
+  it.each(["detect", "on"] as const)(
+    "runs each %s tick through the cron leader as refund-reconciliation",
+    async (mode) => {
+      hoisted.mode.current = mode;
+      const { startRefundReconciliationCron, stopRefundReconciliationCron } =
+        await load();
+      startRefundReconciliationCron();
+
+      await hoisted.scheduled[0]!.task();
+      await stopRefundReconciliationCron();
+
+      expect(leader.names).toEqual(["refund-reconciliation"]);
+      expect(hoisted.reconcile).toHaveBeenCalledWith({ mode });
+    },
+  );
+
+  it("does not reconcile when the leader skips the tick", async () => {
+    leader.ran.current = false;
+    hoisted.mode.current = "on";
+    const { startRefundReconciliationCron, stopRefundReconciliationCron } =
+      await load();
+    startRefundReconciliationCron();
+
+    await hoisted.scheduled[0]!.task();
+    await stopRefundReconciliationCron();
+
+    expect(hoisted.reconcile).not.toHaveBeenCalled();
   });
 });

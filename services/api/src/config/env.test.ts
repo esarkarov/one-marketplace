@@ -210,6 +210,26 @@ describe("parseEnv", () => {
     });
   });
 
+  describe("CRON_LEADER", () => {
+    it.each(["off", "shadow", "on"] as const)("accepts %s", (value) => {
+      expect(parseEnv({ ...base, CRON_LEADER: value }).cronLeader).toBe(value);
+    });
+
+    it.each([undefined, ""])("defaults %s to off", (value) => {
+      expect(parseEnv({ ...base, CRON_LEADER: value }).cronLeader).toBe("off");
+    });
+
+    it.each(["ON", "true", "detect"])("rejects %s", (value) => {
+      const message = errorOf({ ...base, CRON_LEADER: value });
+
+      expect(message).toContain("Invalid optional variables:");
+      expect(message).toContain(
+        "- CRON_LEADER: must be one of off, shadow, on",
+      );
+      expect(message).not.toContain("Missing or invalid required");
+    });
+  });
+
   describe("STRIPE_EVENT_INBOX", () => {
     it.each(["off", "shadow", "on"] as const)("accepts %s", (value) => {
       expect(
@@ -408,6 +428,10 @@ describe("parseEnv", () => {
 
     it("defaults the Stripe event inbox to off", () => {
       expect(parseEnv(production).stripeEventInboxMode).toBe("off");
+    });
+
+    it("defaults the cron leader to off", () => {
+      expect(parseEnv(production).cronLeader).toBe("off");
     });
 
     it("defaults the orphan payment detection mode to detect", () => {

@@ -15,6 +15,19 @@ const hoisted = vi.hoisted(() => ({
   loggerError: vi.fn(),
 }));
 
+const leader = vi.hoisted(() => ({
+  names: [] as string[],
+  ran: { current: true },
+}));
+
+vi.mock("@/infrastructure/utils/cron-leader.utils.js", () => ({
+  runAsCronLeader: async (name: string, tick: () => Promise<unknown>) => {
+    leader.names.push(name);
+    if (!leader.ran.current) return { ran: false };
+    return { ran: true, value: await tick() };
+  },
+}));
+
 vi.mock("node-cron", () => ({
   default: {
     schedule: (
@@ -288,5 +301,40 @@ describe("orphan payment detection cron", () => {
 
       await expect(stopOrphanPaymentDetectionCron()).resolves.toBeUndefined();
     });
+  });
+});
+
+describe("orphan payment detection cron leader", () => {
+  beforeEach(() => {
+    hoisted.scheduled.length = 0;
+    hoisted.detect.mockReset().mockResolvedValue({});
+    hoisted.mode.current = "detect";
+    hoisted.loggerInfo.mockReset().mockResolvedValue(undefined);
+    leader.names.length = 0;
+    leader.ran.current = true;
+  });
+
+  it("runs each tick through the cron leader as orphan-payment-detection", async () => {
+    const { startOrphanPaymentDetectionCron, stopOrphanPaymentDetectionCron } =
+      await load();
+    startOrphanPaymentDetectionCron();
+
+    await hoisted.scheduled[0]!.task();
+    await stopOrphanPaymentDetectionCron();
+
+    expect(leader.names).toEqual(["orphan-payment-detection"]);
+    expect(hoisted.detect).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not detect when the leader skips the tick", async () => {
+    leader.ran.current = false;
+    const { startOrphanPaymentDetectionCron, stopOrphanPaymentDetectionCron } =
+      await load();
+    startOrphanPaymentDetectionCron();
+
+    await hoisted.scheduled[0]!.task();
+    await stopOrphanPaymentDetectionCron();
+
+    expect(hoisted.detect).not.toHaveBeenCalled();
   });
 });

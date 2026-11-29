@@ -33,6 +33,10 @@ export const COUNTED_LOG_EVENTS: ReadonlySet<string> = new Set([
   "stripe.event.claim_lost",
   "stripe.event.inbox_unavailable",
   "stripe.event.prune_failed",
+  "cron.leader.skipped",
+  "cron.leader.skipped_would_have",
+  "cron.leader.lock_failed",
+  "cron.leader.lock_lost",
 ]);
 
 export interface ExternalCall {

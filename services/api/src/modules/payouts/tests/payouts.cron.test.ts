@@ -7,6 +7,19 @@ const hoisted = vi.hoisted(() => ({
   loggerError: vi.fn(),
 }));
 
+const leader = vi.hoisted(() => ({
+  names: [] as string[],
+  ran: { current: true },
+}));
+
+vi.mock("@/infrastructure/utils/cron-leader.utils.js", () => ({
+  runAsCronLeader: async (name: string, tick: () => Promise<unknown>) => {
+    leader.names.push(name);
+    if (!leader.ran.current) return { ran: false };
+    return { ran: true, value: await tick() };
+  },
+}));
+
 vi.mock("node-cron", () => ({
   default: {
     schedule: (_expression: string, task: () => Promise<void>) => {
@@ -108,5 +121,36 @@ describe("payout cron in-flight tracking", () => {
     run.resolve();
     await execution;
     await waiting;
+  });
+});
+
+describe("payout cron leader", () => {
+  beforeEach(() => {
+    hoisted.scheduled.length = 0;
+    hoisted.processDuePayouts.mockReset().mockResolvedValue({});
+    hoisted.loggerError.mockReset().mockResolvedValue(undefined);
+    leader.names.length = 0;
+    leader.ran.current = true;
+  });
+
+  it("runs each tick through the cron leader as freelancer-payouts", async () => {
+    const { startPayoutCron } = await load();
+    startPayoutCron();
+
+    await hoisted.scheduled[0]!();
+
+    expect(leader.names).toEqual(["freelancer-payouts"]);
+    expect(hoisted.processDuePayouts).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not run payouts when the leader skips the tick", async () => {
+    leader.ran.current = false;
+    const { startPayoutCron } = await load();
+    startPayoutCron();
+
+    await hoisted.scheduled[0]!();
+
+    expect(hoisted.processDuePayouts).not.toHaveBeenCalled();
+    expect(hoisted.loggerError).not.toHaveBeenCalled();
   });
 });
