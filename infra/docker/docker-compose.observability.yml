@@ -2,7 +2,7 @@ name: onemarketplace-observability
 
 services:
   lgtm:
-    image: grafana/otel-lgtm:0.41.1
+    image: grafana/otel-lgtm:0.41.2
     container_name: onemarketplace-lgtm
     restart: "no"
     ports:
