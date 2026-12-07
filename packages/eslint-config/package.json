@@ -10,9 +10,9 @@
   "devDependencies": {
     "eslint": "catalog:",
     "eslint-config-next": "catalog:",
-    "eslint-config-prettier": "^10.1.8",
+    "eslint-config-prettier": "^10.1.9",
     "typescript": "catalog:",
-    "typescript-eslint": "8.72.2"
+    "typescript-eslint": "8.74.0"
   },
   "peerDependencies": {
     "eslint": "^10.0.0",
