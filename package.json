@@ -24,11 +24,11 @@
     "load:public": "docker compose -f infra/load/docker-compose.yml run --rm k6"
   },
   "devDependencies": {
-    "@commitlint/cli": "^21.2.4",
-    "@commitlint/config-conventional": "^21.2.4",
-    "eslint-config-prettier": "^10.1.8",
+    "@commitlint/cli": "^21.3.0",
+    "@commitlint/config-conventional": "^21.3.0",
+    "eslint-config-prettier": "^10.1.9",
     "husky": "^9.1.7",
-    "lint-staged": "^17.6.0",
-    "prettier": "^3.10.1"
+    "lint-staged": "^17.6.3",
+    "prettier": "^3.10.2"
   }
 }
